@@ -111,10 +111,14 @@ fun AppManagementDialog(
         mutableStateOf(appModel.powerState)
     }
     var isSystemWhitelisted by remember(appModel.packageName) { mutableStateOf(false) }
-    var bgControlState by remember(appModel.packageName) {
-        mutableStateOf(com.nobg.app.shizuku.AppBackgroundControlState())
-    }
-    var isBgControlLoading by remember(appModel.packageName) { mutableStateOf(false) }
+    val bgControlStatesMap by viewModel.bgControlStates.collectAsState()
+    val bgControlState = bgControlStatesMap[appModel.packageName]
+        ?: com.nobg.app.shizuku.AppBackgroundControlState(
+            blockRunInBg = appModel.isStrictLocked,
+            blockWakeLock = appModel.isStrictLocked,
+            blockAutoWake = appModel.isStrictLocked,
+            isStandbyRestricted = appModel.isStrictLocked
+        )
     var appBatteryDetail by remember(appModel.packageName) { mutableStateOf<AppBatteryDetail?>(null) }
     var detailStatsForDialog by remember { mutableStateOf<com.nobg.app.data.AppDetailStats?>(null) }
     var isDetailLoading by remember { mutableStateOf(false) }
@@ -122,14 +126,12 @@ fun AppManagementDialog(
 
     LaunchedEffect(appModel.packageName, isShizukuAvailable) {
         if (isShizukuAvailable) {
-            isBgControlLoading = true
+            viewModel.loadBgControlState(appModel.packageName)
             withContext(Dispatchers.IO) {
                 if (ShizukuManager.ensurePrivilegedBackend()) {
                     isSystemWhitelisted = ShizukuManager.isSystemPowerWhitelisted(appModel.packageName)
-                    bgControlState = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
                 }
             }
-            isBgControlLoading = false
         }
         appBatteryDetail = withContext(Dispatchers.IO) {
             val details = BatteryDumpsysParser.getAppBatteryDetails()
@@ -304,40 +306,10 @@ fun AppManagementDialog(
                                     subtitle = "Chặn gần như tuyệt đối (Run in BG, Wake Lock, Auto-Wake, Restricted, Ngủ đông & Ép dừng)",
                                     icon = Icons.Filled.Block,
                                     accent = PremiumAccent.Pink,
-                                    checked = bgControlState.isStrictLocked,
+                                    checked = bgControlState.isStrictLocked || appModel.isStrictLocked,
                                     onCheckedChange = { lock ->
-                                        bgControlState = if (lock) {
-                                            bgControlState.copy(
-                                                blockRunInBg = true,
-                                                blockWakeLock = true,
-                                                blockAutoWake = true,
-                                                isHibernated = true,
-                                                isStandbyRestricted = true
-                                            )
-                                        } else {
-                                            bgControlState.copy(
-                                                blockRunInBg = false,
-                                                blockWakeLock = false,
-                                                blockAutoWake = false,
-                                                isHibernated = false,
-                                                isStandbyRestricted = false
-                                            )
-                                        }
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setStrictBackgroundLock(appModel.packageName, lock)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) {
-                                                bgControlState = updated
-                                                localPowerState = if (lock) BackgroundPowerState.RESTRICTED else BackgroundPowerState.OPTIMIZED
-                                                viewModel.updateStrictLockedState(appModel.packageName, updated.isStrictLocked || lock)
-                                                Toast.makeText(
-                                                    context,
-                                                    if (lock) "Đã khóa chạy nền tối đa cho ${appModel.label}" else "Đã mở khóa chạy nền cho ${appModel.label}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                            viewModel.loadPowerStateForApp(appModel.packageName)
-                                        }
+                                        localPowerState = if (lock) BackgroundPowerState.RESTRICTED else BackgroundPowerState.OPTIMIZED
+                                        viewModel.setStrictBackgroundLock(appModel.packageName, appModel.label, lock)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -348,12 +320,7 @@ fun AppManagementDialog(
                                     accent = PremiumAccent.Blue,
                                     checked = bgControlState.blockRunInBg,
                                     onCheckedChange = { block ->
-                                        bgControlState = bgControlState.copy(blockRunInBg = block)
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setBlockRunInBackground(appModel.packageName, block)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) { bgControlState = updated }
-                                        }
+                                        viewModel.setBlockRunInBackground(appModel.packageName, block)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -364,12 +331,7 @@ fun AppManagementDialog(
                                     accent = PremiumAccent.Orange,
                                     checked = bgControlState.blockWakeLock,
                                     onCheckedChange = { block ->
-                                        bgControlState = bgControlState.copy(blockWakeLock = block)
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setBlockWakeLock(appModel.packageName, block)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) { bgControlState = updated }
-                                        }
+                                        viewModel.setBlockWakeLock(appModel.packageName, block)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -380,12 +342,7 @@ fun AppManagementDialog(
                                     accent = PremiumAccent.Purple,
                                     checked = bgControlState.blockAutoWake,
                                     onCheckedChange = { block ->
-                                        bgControlState = bgControlState.copy(blockAutoWake = block)
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setBlockAutoWake(appModel.packageName, block)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) { bgControlState = updated }
-                                        }
+                                        viewModel.setBlockAutoWake(appModel.packageName, block)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -396,12 +353,7 @@ fun AppManagementDialog(
                                     accent = PremiumAccent.Teal,
                                     checked = bgControlState.isHibernated,
                                     onCheckedChange = { hibernate ->
-                                        bgControlState = bgControlState.copy(isHibernated = hibernate)
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setAppHibernation(appModel.packageName, hibernate)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) { bgControlState = updated }
-                                        }
+                                        viewModel.setAppHibernation(appModel.packageName, hibernate)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -416,19 +368,7 @@ fun AppManagementDialog(
                                     accent = PremiumAccent.Blue,
                                     checked = bgControlState.allowReadInstalledApps,
                                     onCheckedChange = { allow ->
-                                        bgControlState = bgControlState.copy(allowReadInstalledApps = allow)
-                                        scope.launch(Dispatchers.IO) {
-                                            ShizukuManager.setAllowReadInstalledApps(appModel.packageName, allow)
-                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
-                                            withContext(Dispatchers.Main) {
-                                                bgControlState = updated
-                                                Toast.makeText(
-                                                    context,
-                                                    if (allow) "Đã cho phép ${appModel.label} đọc danh sách ứng dụng" else "Đã chặn ${appModel.label} đọc danh sách ứng dụng",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
+                                        viewModel.setAllowReadInstalledApps(appModel.packageName, appModel.label, allow)
                                     }
                                 )
                                 PremiumInsetDivider()
@@ -438,16 +378,7 @@ fun AppManagementDialog(
                                     icon = Icons.Filled.PowerSettingsNew,
                                     accent = PremiumAccent.Pink,
                                     onClick = {
-                                        scope.launch(Dispatchers.IO) {
-                                            val ok = ShizukuManager.forceStop(appModel.packageName)
-                                            withContext(Dispatchers.Main) {
-                                                Toast.makeText(
-                                                    context,
-                                                    if (ok) "Đã ép dừng ${appModel.label}" else "Không thể ép dừng ${appModel.label}",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
+                                        viewModel.forceStopApp(appModel.packageName, appModel.label)
                                     }
                                 )
                             }

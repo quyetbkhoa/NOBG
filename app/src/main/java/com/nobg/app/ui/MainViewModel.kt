@@ -118,6 +118,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _strictLockedPackages = MutableStateFlow<Set<String>>(loadStrictLockedPackages())
     val strictLockedPackages: StateFlow<Set<String>> = _strictLockedPackages
 
+    private val _bgControlStates = MutableStateFlow<Map<String, com.nobg.app.shizuku.AppBackgroundControlState>>(emptyMap())
+    val bgControlStates: StateFlow<Map<String, com.nobg.app.shizuku.AppBackgroundControlState>> = _bgControlStates.asStateFlow()
+
     private val _installedApps = MutableStateFlow<List<AppUiModel>>(emptyList())
     private val _powerStatesMap = MutableStateFlow<Map<String, BackgroundPowerState>>(emptyMap())
 
@@ -281,6 +284,126 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (locked) current.add(packageName) else current.remove(packageName)
         prefs.edit().putStringSet("strict_locked_packages", current).apply()
         _strictLockedPackages.value = current
+    }
+
+    fun loadBgControlState(packageName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (ShizukuManager.ensurePrivilegedBackend()) {
+                val state = ShizukuManager.getAppBackgroundControlState(packageName)
+                _bgControlStates.value = _bgControlStates.value + (packageName to state)
+                if (state.isStrictLocked) {
+                    updateStrictLockedState(packageName, true)
+                }
+            }
+        }
+    }
+
+    fun setStrictBackgroundLock(packageName: String, label: String, lock: Boolean) {
+        // 1. Optimistic update immediately so closing the dialog never loses state or lags filters
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        val optimistic = prev.copy(
+            blockRunInBg = lock,
+            blockWakeLock = lock,
+            blockAutoWake = lock,
+            isHibernated = lock,
+            isStandbyRestricted = lock
+        )
+        _bgControlStates.value = _bgControlStates.value + (packageName to optimistic)
+        updateStrictLockedState(packageName, lock)
+        _powerStatesMap.value = _powerStatesMap.value + (
+            packageName to if (lock) BackgroundPowerState.RESTRICTED else BackgroundPowerState.OPTIMIZED
+        )
+
+        // 2. Execute in viewModelScope (survives dialog dismissal!)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                ShizukuManager.setStrictBackgroundLock(packageName, lock)
+                val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+                val effectiveLocked = if (lock) (updated.isStrictLocked || true) else updated.isStrictLocked
+                _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+                updateStrictLockedState(packageName, effectiveLocked)
+                loadPowerStateForApp(packageName)
+                _toastEvent.emit(
+                    if (lock) "Đã khóa chạy nền tối đa cho $label"
+                    else "Đã mở khóa chạy nền cho $label"
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("MainVM", "Error setting strict background lock for $packageName", e)
+                _toastEvent.emit("Lỗi thay đổi chế độ hạn chế tối đa: ${e.message ?: "lỗi hệ thống"}")
+            }
+        }
+    }
+
+    fun setBlockRunInBackground(packageName: String, block: Boolean) {
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        val next = prev.copy(blockRunInBg = block)
+        _bgControlStates.value = _bgControlStates.value + (packageName to next)
+        if (!block) updateStrictLockedState(packageName, false)
+        viewModelScope.launch(Dispatchers.IO) {
+            ShizukuManager.setBlockRunInBackground(packageName, block)
+            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+            updateStrictLockedState(packageName, updated.isStrictLocked)
+        }
+    }
+
+    fun setBlockWakeLock(packageName: String, block: Boolean) {
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        val next = prev.copy(blockWakeLock = block)
+        _bgControlStates.value = _bgControlStates.value + (packageName to next)
+        if (!block) updateStrictLockedState(packageName, false)
+        viewModelScope.launch(Dispatchers.IO) {
+            ShizukuManager.setBlockWakeLock(packageName, block)
+            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+            updateStrictLockedState(packageName, updated.isStrictLocked)
+        }
+    }
+
+    fun setBlockAutoWake(packageName: String, block: Boolean) {
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        val next = prev.copy(blockAutoWake = block)
+        _bgControlStates.value = _bgControlStates.value + (packageName to next)
+        if (!block) updateStrictLockedState(packageName, false)
+        viewModelScope.launch(Dispatchers.IO) {
+            ShizukuManager.setBlockAutoWake(packageName, block)
+            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+            updateStrictLockedState(packageName, updated.isStrictLocked)
+        }
+    }
+
+    fun setAppHibernation(packageName: String, hibernate: Boolean) {
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        _bgControlStates.value = _bgControlStates.value + (packageName to prev.copy(isHibernated = hibernate))
+        viewModelScope.launch(Dispatchers.IO) {
+            ShizukuManager.setAppHibernation(packageName, hibernate)
+            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+        }
+    }
+
+    fun setAllowReadInstalledApps(packageName: String, label: String, allow: Boolean) {
+        val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
+        _bgControlStates.value = _bgControlStates.value + (packageName to prev.copy(allowReadInstalledApps = allow))
+        viewModelScope.launch(Dispatchers.IO) {
+            ShizukuManager.setAllowReadInstalledApps(packageName, allow)
+            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+            _toastEvent.emit(
+                if (allow) "Đã cho phép $label đọc danh sách ứng dụng"
+                else "Đã chặn $label đọc danh sách ứng dụng"
+            )
+        }
+    }
+
+    fun forceStopApp(packageName: String, label: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = ShizukuManager.forceStop(packageName)
+            _toastEvent.emit(
+                if (ok) "Đã ép dừng $label" else "Không thể ép dừng $label"
+            )
+        }
     }
 
     fun toggleHideApp(packageName: String, hide: Boolean) {
