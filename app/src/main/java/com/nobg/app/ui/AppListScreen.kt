@@ -18,8 +18,10 @@ import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -45,6 +47,7 @@ fun AppListScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val apps by viewModel.appList.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -105,6 +108,15 @@ fun AppListScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = { viewModel.openAppInfoSettings(context, context.packageName) }
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Quyền đọc app", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             )
@@ -306,19 +318,19 @@ private fun AppRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 84.dp)
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .heightIn(min = 62.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DrawableIcon(app.icon, modifier = Modifier.size(46.dp))
-                Spacer(Modifier.width(18.dp))
+                DrawableIcon(app.icon, modifier = Modifier.size(40.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(app.label, fontWeight = FontWeight.Medium, fontSize = 17.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                    Text(app.label, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 2, modifier = Modifier.weight(1f))
                     if (formattedSize.isNotEmpty()) {
                         Text(
                             formattedSize,

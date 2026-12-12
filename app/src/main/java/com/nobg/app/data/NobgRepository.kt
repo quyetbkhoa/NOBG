@@ -26,6 +26,8 @@ class NobgRepository(private val context: Context) {
         private const val KEY_BATTERY_RESET_TIME = "battery_reset_time"
         private const val KEY_USAGE_RESET_TIME = "usage_reset_time"
         private const val KEY_FULL_BATTERY_SOUND = "full_battery_sound_enabled"
+        private const val KEY_CHARGING_PREDICTION_NOTIF = "charging_prediction_notif_enabled"
+        private const val KEY_ONGOING_NOTIF_BATTERY_INFO = "ongoing_notif_battery_info_enabled"
         private const val KEY_NOTIF_READ_GLOBAL_ENABLED = "notif_read_global_enabled"
         private const val KEY_NOTIF_READ_ONLY_BT = "notif_read_only_selected_bt"
         private const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
@@ -245,6 +247,18 @@ class NobgRepository(private val context: Context) {
 
     fun setFullBatterySoundEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_FULL_BATTERY_SOUND, enabled).apply()
+    }
+
+    fun isChargingPredictionNotifEnabled(): Boolean = prefs.getBoolean(KEY_CHARGING_PREDICTION_NOTIF, true)
+
+    fun setChargingPredictionNotifEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CHARGING_PREDICTION_NOTIF, enabled).apply()
+    }
+
+    fun isOngoingNotifBatteryInfoEnabled(): Boolean = prefs.getBoolean(KEY_ONGOING_NOTIF_BATTERY_INFO, true)
+
+    fun setOngoingNotifBatteryInfoEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ONGOING_NOTIF_BATTERY_INFO, enabled).apply()
     }
 
     suspend fun exportConfigJson(): String {

@@ -43,14 +43,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object PremiumDimens {
-    val ScreenGutter = 22.dp
-    val WideScreenGutter = 32.dp
-    val GroupGap = 18.dp
-    val GroupRadius = 26.dp
-    val RowHorizontalPadding = 24.dp
-    val RowMinHeight = 78.dp
-    val IconSize = 28.dp
-    val IconTextGap = 20.dp
+    val ScreenGutter = 14.dp
+    val WideScreenGutter = 20.dp
+    val GroupGap = 12.dp
+    val GroupRadius = 16.dp
+    val RowHorizontalPadding = 16.dp
+    val RowMinHeight = 54.dp
+    val IconSize = 22.dp
+    val IconTextGap = 14.dp
     val ContentMaxWidth = 840.dp
 }
 
@@ -114,9 +114,9 @@ fun Card(
 fun PremiumSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        modifier = modifier.padding(start = 4.dp, bottom = 8.dp),
+        modifier = modifier.padding(start = 4.dp, bottom = 6.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 14.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Medium
     )
 }
@@ -152,7 +152,7 @@ fun PremiumNavigationRow(
             .fillMaxWidth()
             .heightIn(min = PremiumDimens.RowMinHeight)
             .clickable(onClick = onClick)
-            .padding(horizontal = PremiumDimens.RowHorizontalPadding, vertical = 14.dp),
+            .padding(horizontal = PremiumDimens.RowHorizontalPadding, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -166,16 +166,16 @@ fun PremiumNavigationRow(
             Text(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 18.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
-                lineHeight = 23.sp
+                lineHeight = 20.sp
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -184,9 +184,9 @@ fun PremiumNavigationRow(
         if (!trailing.isNullOrBlank()) {
             Text(
                 text = trailing,
-                modifier = Modifier.padding(start = 12.dp),
+                modifier = Modifier.padding(start = 8.dp).widthIn(max = 120.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 15.sp,
+                fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -195,7 +195,7 @@ fun PremiumNavigationRow(
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.padding(start = 10.dp).size(18.dp),
+                modifier = Modifier.padding(start = 6.dp).size(18.dp),
                 tint = MaterialTheme.colorScheme.outline
             )
         }

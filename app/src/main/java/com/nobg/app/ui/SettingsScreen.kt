@@ -391,6 +391,127 @@ fun SettingsScreen(
                 }
             }
 
+            // 🔔 THÔNG BÁO & CẢNH BÁO PIN / SẠC
+            var chargingPredictionNotif by remember { mutableStateOf(repo.isChargingPredictionNotifEnabled()) }
+            var fullBatterySoundNotif by remember { mutableStateOf(repo.isFullBatterySoundEnabled()) }
+            var ongoingBatteryInfoNotif by remember { mutableStateOf(repo.isOngoingNotifBatteryInfoEnabled()) }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Thông báo & Pin",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Android 8+ yêu cầu một thông báo im lặng (Foreground Service) để giữ NOBG hoạt động ngầm, tự đóng băng/ép dừng app và ghi phiên sạc. Bạn có thể tắt các thông báo sạc/pin hoặc ẩn kênh thông báo im lặng trong cài đặt Android.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Thông báo dự đoán sạc pin", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Tự động báo tốc độ và thời gian dự kiến đầy pin khi sạc", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = chargingPredictionNotif,
+                            onCheckedChange = { enabled ->
+                                chargingPredictionNotif = enabled
+                                repo.setChargingPredictionNotifEnabled(enabled)
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cảnh báo pin đầy 100%", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Phát thông báo và âm thanh khi pin sạc đạt 100%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = fullBatterySoundNotif,
+                            onCheckedChange = { enabled ->
+                                fullBatterySoundNotif = enabled
+                                repo.setFullBatterySoundEnabled(enabled)
+                            }
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hiện thông tin pin trên thông báo im lặng", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Hiển thị % pin và trạng thái sạc trong thông báo chạy nền", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = ongoingBatteryInfoNotif,
+                            onCheckedChange = { enabled ->
+                                ongoingBatteryInfoNotif = enabled
+                                repo.setOngoingNotifBatteryInfoEnabled(enabled)
+                                try {
+                                    val refreshIntent = Intent(context, com.nobg.app.service.MonitorService::class.java).apply {
+                                        action = com.nobg.app.service.MonitorService.ACTION_REFRESH_NOTIFICATION
+                                    }
+                                    context.startService(refreshIntent)
+                                } catch (_: Exception) {}
+                            }
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        putExtra(Settings.EXTRA_CHANNEL_ID, com.nobg.app.service.MonitorService.CHANNEL_ID)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                } else {
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                }
+                                context.startActivity(intent)
+                            } catch (_: Exception) {
+                                try {
+                                    val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(fallback)
+                                } catch (_: Exception) {}
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Tùy chỉnh / Ẩn kênh thông báo chạy nền")
+                    }
+                }
+            }
+
             // TRUNG TÂM QUẢN LÝ QUYỀN HỆ THỐNG
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -479,7 +600,7 @@ fun SettingsScreen(
                         description = "Giữ cho dịch vụ NOBG không bị Android tự động tắt.",
                         isGranted = isBatteryOptOk,
                         buttonLabel = "Tắt tối ưu pin",
-                        showDivider = false,
+                        showDivider = true,
                         onAction = {
                             try {
                                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -496,6 +617,19 @@ fun SettingsScreen(
                                 } catch (_: Exception) {}
                             }
                             refreshAllPermissionStatus()
+                        }
+                    )
+
+                    // 5. Read Installed Apps (ColorOS / MIUI / OriginOS OEM permission)
+                    val detectedAppsCount = viewModel.appList.collectAsState().value.size
+                    PermissionStatusCard(
+                        title = "5. Quyền đọc danh sách ứng dụng",
+                        description = "Hiện đọc được $detectedAppsCount ứng dụng. Trên ColorOS/MIUI/OriginOS, hãy vào Quyền → Danh sách ứng dụng đã cài → Cho phép để quản lý đầy đủ.",
+                        isGranted = false,
+                        buttonLabel = "Mở quyền ứng dụng",
+                        showDivider = false,
+                        onAction = {
+                            viewModel.openAppInfoSettings(context, context.packageName)
                         }
                     )
                 }

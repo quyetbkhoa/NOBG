@@ -70,7 +70,7 @@ fun DashboardScreen(
     onOpenSystemLists: () -> Unit
 ) {
     val apps by viewModel.appList.collectAsState()
-    val shizukuReady by viewModel.shizukuReady.collectAsState()
+    val shellReady by viewModel.shellReady.collectAsState()
     val context = LocalContext.current
     val batteryPct = remember(context) { getBatteryPercent(context) }
 
@@ -80,29 +80,35 @@ fun DashboardScreen(
     val topBlocked = apps.filter { (it.config?.blockedCount ?: 0) > 0 }
         .maxByOrNull { it.config?.blockedCount ?: 0 }
 
-    val suggestions = remember(nobgCount, shelfCount, disabledCount, topBlocked, batteryPct, shizukuReady) {
+    val suggestions = remember(nobgCount, shelfCount, disabledCount, topBlocked, batteryPct, shellReady) {
         buildList {
-            if (!shizukuReady) add("Shizuku chưa sẵn sàng. Mở Cài đặt để hoàn tất quyền hệ thống.")
-            if (nobgCount == 0) add("Chưa có ứng dụng nào được NOBG quản lý.")
-            else add("$nobgCount ứng dụng đang được kiểm soát hoạt động nền.")
-            if (shelfCount > 0) add("$shelfCount ứng dụng đang ở Kệ Đóng Băng.")
+            if (!shellReady) add("Chưa kết nối Shizuku/ADB. Mở Cài đặt để bật đầy đủ chức năng Kệ Đóng Băng, Danh sách hệ thống và khóa chạy nền.")
+            if (nobgCount == 0 && shellReady) add("Chưa có ứng dụng nào được NOBG quản lý.")
+            else if (nobgCount > 0) add("$nobgCount ứng dụng đang được kiểm soát hoạt động nền.")
+            if (shelfCount > 0 && shellReady) add("$shelfCount ứng dụng đang ở Kệ Đóng Băng.")
             topBlocked?.let { add("${it.label} đã được chặn chạy nền ${it.config?.blockedCount} lần.") }
             if (batteryPct != null && batteryPct <= 20) add("Pin còn $batteryPct%. Hãy đóng băng các ứng dụng ít dùng.")
             if (isEmpty()) add("Hệ thống đang ổn định và không cần xử lý thêm.")
         }
     }
 
-    val features = listOf(
-        FeatureEntry("Quản lý ứng dụng", "Kiểm soát và giới hạn chạy nền", Icons.Filled.PhoneAndroid, onOpenAppList, PremiumAccent.Blue),
-        FeatureEntry("Kệ Đóng Băng", "Đóng băng và mở lại nhanh", Icons.Filled.AcUnit, onOpenFreezerShelf, PremiumAccent.Teal),
-        FeatureEntry("Đếm giờ thông minh", "Nhắc giờ định kỳ bằng giọng nói", Icons.Filled.Timer, onOpenSmartTimer, PremiumAccent.Orange),
-        FeatureEntry("Thống kê Pin", "Mức dùng pin, CPU và tốc độ sạc", Icons.Filled.BarChart, onOpenBatteryStats, PremiumAccent.Green),
-        FeatureEntry("AI Trợ lý", "Gemini, Groq và OpenRouter", Icons.Filled.SmartToy, onOpenAiChat, PremiumAccent.Purple),
-        FeatureEntry("Đọc thông báo", "Đọc TTS và tóm tắt bằng AI", Icons.Filled.Notifications, onOpenNotificationRead, PremiumAccent.Pink),
-        FeatureEntry("Giải thuật", "Tìm hiểu cách NOBG hoạt động", Icons.Filled.Psychology, onOpenAlgorithm, PremiumAccent.Yellow),
-        FeatureEntry("Danh sách hệ thống", "Whitelist, standby và AppOps", Icons.AutoMirrored.Filled.ListAlt, onOpenSystemLists, PremiumAccent.Teal),
-        FeatureEntry("Cài đặt", "Quyền, giao diện và sao lưu", Icons.Filled.Settings, onOpenSettings, PremiumAccent.Blue)
-    )
+    val features = remember(shellReady) {
+        buildList {
+            add(FeatureEntry("Quản lý ứng dụng", if (shellReady) "Kiểm soát chạy nền, Wake Lock & Auto-Wake" else "Xem ứng dụng & cài đặt hệ thống", Icons.Filled.PhoneAndroid, onOpenAppList, PremiumAccent.Blue))
+            if (shellReady) {
+                add(FeatureEntry("Kệ Đóng Băng", "Đóng băng và mở lại nhanh", Icons.Filled.AcUnit, onOpenFreezerShelf, PremiumAccent.Teal))
+            }
+            add(FeatureEntry("Đếm giờ thông minh", "Nhắc giờ định kỳ bằng giọng nói", Icons.Filled.Timer, onOpenSmartTimer, PremiumAccent.Orange))
+            add(FeatureEntry("Thống kê Pin", "Mức dùng pin, CPU và tốc độ sạc", Icons.Filled.BarChart, onOpenBatteryStats, PremiumAccent.Green))
+            add(FeatureEntry("AI Trợ lý", "Gemini, Groq và OpenRouter", Icons.Filled.SmartToy, onOpenAiChat, PremiumAccent.Purple))
+            add(FeatureEntry("Đọc thông báo", "Đọc TTS và tóm tắt bằng AI", Icons.Filled.Notifications, onOpenNotificationRead, PremiumAccent.Pink))
+            add(FeatureEntry("Giải thuật", "Tìm hiểu cách NOBG hoạt động", Icons.Filled.Psychology, onOpenAlgorithm, PremiumAccent.Yellow))
+            if (shellReady) {
+                add(FeatureEntry("Danh sách hệ thống", "Whitelist, standby và AppOps", Icons.AutoMirrored.Filled.ListAlt, onOpenSystemLists, PremiumAccent.Teal))
+            }
+            add(FeatureEntry("Cài đặt", "Quyền, thông báo, giao diện và sao lưu", Icons.Filled.Settings, onOpenSettings, PremiumAccent.Blue))
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -174,38 +180,38 @@ private fun OverviewCard(
     suggestions: List<String>
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Thiết bị của bạn", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (batteryPct != null) "Pin hiện tại $batteryPct%" else "Đang đồng bộ trạng thái",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
                 Icon(Icons.Filled.BarChart, contentDescription = null, tint = PremiumAccent.Green)
             }
-            Spacer(Modifier.height(20.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Spacer(Modifier.height(14.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SummaryStat(nobgCount.toString(), "Quản lý", Modifier.weight(1f))
                 SummaryStat(shelfCount.toString(), "Đóng băng", Modifier.weight(1f))
                 SummaryStat(disabledCount.toString(), "Vô hiệu hóa", Modifier.weight(1f))
             }
             HorizontalDivider(
-                modifier = Modifier.padding(vertical = 20.dp),
+                modifier = Modifier.padding(vertical = 12.dp),
                 thickness = 0.75.dp,
                 color = MaterialTheme.colorScheme.outlineVariant
             )
-            Text("Gợi ý", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(8.dp))
+            Text("Gợi ý", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
             suggestions.take(3).forEachIndexed { index, suggestion ->
                 Text(
                     suggestion,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodySmall
                 )
-                if (index < suggestions.take(3).lastIndex) Spacer(Modifier.height(6.dp))
+                if (index < suggestions.take(3).lastIndex) Spacer(Modifier.height(4.dp))
             }
         }
     }
@@ -214,7 +220,7 @@ private fun OverviewCard(
 @Composable
 private fun SummaryStat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
-        Text(value, fontSize = 24.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
         Text(
             label,
             style = MaterialTheme.typography.bodySmall,

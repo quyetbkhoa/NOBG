@@ -55,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -101,22 +102,32 @@ fun AppManagementDialog(
         config?.mode ?: NobgMode.STANDARD
     }
     val currentDelay = config?.delaySeconds ?: 30
-    val isShizukuAvailable = remember {
-        ShizukuManager.isShizukuRunning() && ShizukuManager.hasPermission()
-    }
+    val shellReady by viewModel.shellReady.collectAsState()
+    val isShizukuAvailable = shellReady || (ShizukuManager.isShizukuRunning() && ShizukuManager.hasPermission())
 
     var localPowerState by remember(appModel.packageName, appModel.powerState) {
         mutableStateOf(appModel.powerState)
     }
     var isSystemWhitelisted by remember(appModel.packageName) { mutableStateOf(false) }
+    var bgControlState by remember(appModel.packageName) {
+        mutableStateOf(com.nobg.app.shizuku.AppBackgroundControlState())
+    }
+    var isBgControlLoading by remember(appModel.packageName) { mutableStateOf(false) }
     var appBatteryDetail by remember(appModel.packageName) { mutableStateOf<AppBatteryDetail?>(null) }
     var detailStatsForDialog by remember { mutableStateOf<com.nobg.app.data.AppDetailStats?>(null) }
     var isDetailLoading by remember { mutableStateOf(false) }
     var showSearchMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(appModel.packageName) {
-        if (ShizukuManager.isShizukuRunning() && ShizukuManager.hasPermission() && ShizukuManager.isServiceBound()) {
-            isSystemWhitelisted = ShizukuManager.isSystemPowerWhitelisted(appModel.packageName)
+    LaunchedEffect(appModel.packageName, isShizukuAvailable) {
+        if (isShizukuAvailable) {
+            isBgControlLoading = true
+            withContext(Dispatchers.IO) {
+                if (ShizukuManager.ensurePrivilegedBackend()) {
+                    isSystemWhitelisted = ShizukuManager.isSystemPowerWhitelisted(appModel.packageName)
+                    bgControlState = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                }
+            }
+            isBgControlLoading = false
         }
         appBatteryDetail = withContext(Dispatchers.IO) {
             val details = BatteryDumpsysParser.getAppBatteryDetails()
@@ -156,21 +167,21 @@ fun AppManagementDialog(
                 .fillMaxHeight(0.90f)
                 .widthIn(max = 720.dp)
                 .navigationBarsPadding(),
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.background,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp
         ) {
             Column {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 18.dp, bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         "Quản lý ứng dụng",
                         modifier = Modifier.weight(1f),
-                        fontSize = 27.sp,
-                        lineHeight = 33.sp,
+                        fontSize = 19.sp,
+                        lineHeight = 24.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     IconButton(onClick = onDismiss) {
@@ -183,8 +194,8 @@ fun AppManagementDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp)
-                        .padding(bottom = 24.dp),
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(PremiumDimens.GroupGap)
                 ) {
                     AppIdentityCard(
@@ -268,56 +279,193 @@ fun AppManagementDialog(
                         }
                     }
 
-                    Column {
-                        PremiumSectionLabel("Pin hệ thống")
+                    if (!isShizukuAvailable) {
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            val states = listOf(
-                                BackgroundPowerState.RESTRICTED to Triple(Icons.Filled.Block, PremiumAccent.Pink, "Giới hạn hoạt động nền"),
-                                BackgroundPowerState.OPTIMIZED to Triple(Icons.Filled.BatterySaver, PremiumAccent.Orange, "Android tự cân bằng"),
-                                BackgroundPowerState.UNRESTRICTED to Triple(Icons.Filled.BatteryFull, PremiumAccent.Green, "Cho phép chạy nền")
+                            ManagementInfoRow(
+                                "Chưa kết nối Shizuku hoặc ADB. Vào Cài đặt để bật Shizuku/ADB và mở khóa đầy đủ chức năng chặn chạy nền, Wake Lock, Auto-Wake, Ngủ đông và Đóng băng."
                             )
-                            states.forEachIndexed { index, (state, visual) ->
-                                ManagementSelectionRow(
-                                    title = state.label,
-                                    subtitle = visual.third,
-                                    icon = visual.first,
-                                    accent = visual.second,
-                                    selected = localPowerState == state,
-                                    onClick = {
-                                        localPowerState = state
-                                        viewModel.changePowerState(appModel.packageName, state)
-                                    }
-                                )
-                                if (index < states.lastIndex) PremiumInsetDivider()
-                            }
                         }
                     }
 
-                    Column {
-                        PremiumSectionLabel("NOBG")
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            ManagementToggleRow(
-                                title = "Kiểm soát chạy nền",
-                                subtitle = if (isNobgEnabled) "NOBG đang quản lý ứng dụng này" else "NOBG chưa can thiệp ứng dụng này",
-                                icon = Icons.Filled.Security,
-                                accent = PremiumAccent.Blue,
-                                checked = isNobgEnabled,
-                                onCheckedChange = { checked ->
-                                    viewModel.toggleNobg(appModel.packageName, checked, currentNobgMode, currentDelay)
-                                }
-                            )
-
-                            if (isNobgEnabled) {
-                                PremiumInsetDivider()
-                                ManagementSelectionRow(
-                                    title = "Tiêu chuẩn",
-                                    subtitle = "Chặn hoạt động nền và thông báo không cần thiết",
-                                    icon = Icons.Filled.Security,
-                                    accent = PremiumAccent.Teal,
-                                    selected = currentNobgMode == NobgMode.STANDARD,
-                                    onClick = { viewModel.changeMode(appModel.packageName, NobgMode.STANDARD) }
+                    if (isShizukuAvailable) {
+                        Column {
+                            PremiumSectionLabel("Khóa chạy ngầm (Shizuku/ADB)")
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                ManagementToggleRow(
+                                    title = "Khóa chạy nền tối đa",
+                                    subtitle = "Chặn gần như tuyệt đối (Run in BG, Wake Lock, Auto-Wake, Restricted, Ngủ đông & Ép dừng)",
+                                    icon = Icons.Filled.Block,
+                                    accent = PremiumAccent.Pink,
+                                    checked = bgControlState.isStrictLocked,
+                                    onCheckedChange = { lock ->
+                                        bgControlState = if (lock) {
+                                            bgControlState.copy(
+                                                blockRunInBg = true,
+                                                blockWakeLock = true,
+                                                blockAutoWake = true,
+                                                isHibernated = true,
+                                                isStandbyRestricted = true
+                                            )
+                                        } else {
+                                            bgControlState.copy(
+                                                blockRunInBg = false,
+                                                blockWakeLock = false,
+                                                blockAutoWake = false,
+                                                isHibernated = false,
+                                                isStandbyRestricted = false
+                                            )
+                                        }
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setStrictBackgroundLock(appModel.packageName, lock)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) {
+                                                bgControlState = updated
+                                                localPowerState = if (lock) BackgroundPowerState.RESTRICTED else BackgroundPowerState.OPTIMIZED
+                                                Toast.makeText(
+                                                    context,
+                                                    if (lock) "Đã khóa chạy nền tối đa cho ${appModel.label}" else "Đã mở khóa chạy nền cho ${appModel.label}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                            viewModel.loadPowerStateForApp(appModel.packageName)
+                                        }
+                                    }
                                 )
-                                if (isShizukuAvailable) {
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Chặn chạy nền (Run in BG)",
+                                    subtitle = "Tắt RUN_IN_BACKGROUND & RUN_ANY_IN_BACKGROUND",
+                                    icon = Icons.Filled.Security,
+                                    accent = PremiumAccent.Blue,
+                                    checked = bgControlState.blockRunInBg,
+                                    onCheckedChange = { block ->
+                                        bgControlState = bgControlState.copy(blockRunInBg = block)
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setBlockRunInBackground(appModel.packageName, block)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) { bgControlState = updated }
+                                        }
+                                    }
+                                )
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Chặn Wake Lock",
+                                    subtitle = "Ngăn ứng dụng giữ CPU thức khi tắt màn hình",
+                                    icon = Icons.Filled.Bolt,
+                                    accent = PremiumAccent.Orange,
+                                    checked = bgControlState.blockWakeLock,
+                                    onCheckedChange = { block ->
+                                        bgControlState = bgControlState.copy(blockWakeLock = block)
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setBlockWakeLock(appModel.packageName, block)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) { bgControlState = updated }
+                                        }
+                                    }
+                                )
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Chặn tự đánh thức (Auto-Wake)",
+                                    subtitle = "Chặn Start Foreground, báo thức nền & tự khởi động",
+                                    icon = Icons.Filled.PowerSettingsNew,
+                                    accent = PremiumAccent.Purple,
+                                    checked = bgControlState.blockAutoWake,
+                                    onCheckedChange = { block ->
+                                        bgControlState = bgControlState.copy(blockAutoWake = block)
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setBlockAutoWake(appModel.packageName, block)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) { bgControlState = updated }
+                                        }
+                                    }
+                                )
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Ngủ đông hệ thống (Hibernation)",
+                                    subtitle = "Đưa app vào trạng thái ngủ đông của Android 12+",
+                                    icon = Icons.Filled.AcUnit,
+                                    accent = PremiumAccent.Teal,
+                                    checked = bgControlState.isHibernated,
+                                    onCheckedChange = { hibernate ->
+                                        bgControlState = bgControlState.copy(isHibernated = hibernate)
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setAppHibernation(appModel.packageName, hibernate)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) { bgControlState = updated }
+                                        }
+                                    }
+                                )
+                                PremiumInsetDivider()
+                                PremiumNavigationRow(
+                                    title = "Ép dừng ngay (Force Stop)",
+                                    subtitle = "Dừng tức thì mọi tiến trình & dịch vụ đang chạy",
+                                    icon = Icons.Filled.PowerSettingsNew,
+                                    accent = PremiumAccent.Pink,
+                                    onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            val ok = ShizukuManager.forceStop(appModel.packageName)
+                                            withContext(Dispatchers.Main) {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "Đã ép dừng ${appModel.label}" else "Không thể ép dừng ${appModel.label}",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        Column {
+                            PremiumSectionLabel("Pin hệ thống")
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                val states = listOf(
+                                    BackgroundPowerState.RESTRICTED to Triple(Icons.Filled.Block, PremiumAccent.Pink, "Giới hạn hoạt động nền"),
+                                    BackgroundPowerState.OPTIMIZED to Triple(Icons.Filled.BatterySaver, PremiumAccent.Orange, "Android tự cân bằng"),
+                                    BackgroundPowerState.UNRESTRICTED to Triple(Icons.Filled.BatteryFull, PremiumAccent.Green, "Cho phép chạy nền")
+                                )
+                                states.forEachIndexed { index, (state, visual) ->
+                                    ManagementSelectionRow(
+                                        title = state.label,
+                                        subtitle = visual.third,
+                                        icon = visual.first,
+                                        accent = visual.second,
+                                        selected = localPowerState == state,
+                                        onClick = {
+                                            localPowerState = state
+                                            viewModel.changePowerState(appModel.packageName, state)
+                                        }
+                                    )
+                                    if (index < states.lastIndex) PremiumInsetDivider()
+                                }
+                            }
+                        }
+
+                        Column {
+                            PremiumSectionLabel("NOBG tự động")
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                ManagementToggleRow(
+                                    title = "Kiểm soát chạy nền",
+                                    subtitle = if (isNobgEnabled) "NOBG đang quản lý ứng dụng này" else "NOBG chưa can thiệp ứng dụng này",
+                                    icon = Icons.Filled.Security,
+                                    accent = PremiumAccent.Blue,
+                                    checked = isNobgEnabled,
+                                    onCheckedChange = { checked ->
+                                        viewModel.toggleNobg(appModel.packageName, checked, currentNobgMode, currentDelay)
+                                    }
+                                )
+
+                                if (isNobgEnabled) {
+                                    PremiumInsetDivider()
+                                    ManagementSelectionRow(
+                                        title = "Tiêu chuẩn",
+                                        subtitle = "Chặn hoạt động nền và thông báo không cần thiết",
+                                        icon = Icons.Filled.Security,
+                                        accent = PremiumAccent.Teal,
+                                        selected = currentNobgMode == NobgMode.STANDARD,
+                                        onClick = { viewModel.changeMode(appModel.packageName, NobgMode.STANDARD) }
+                                    )
                                     PremiumInsetDivider()
                                     ManagementSelectionRow(
                                         title = "Mạnh",
@@ -327,17 +475,13 @@ fun AppManagementDialog(
                                         selected = currentNobgMode == NobgMode.AGGRESSIVE,
                                         onClick = { viewModel.changeMode(appModel.packageName, NobgMode.AGGRESSIVE) }
                                     )
-                                }
-                                if (!isShizukuAvailable) {
-                                    PremiumInsetDivider()
-                                    ManagementInfoRow("Cấp quyền Shizuku để dùng chế độ Mạnh.")
-                                }
-                                if (currentNobgMode == NobgMode.AGGRESSIVE) {
-                                    PremiumInsetDivider()
-                                    AggressiveDelayRow(
-                                        initialDelay = currentDelay,
-                                        onDelayChanged = { viewModel.changeDelay(appModel.packageName, it) }
-                                    )
+                                    if (currentNobgMode == NobgMode.AGGRESSIVE) {
+                                        PremiumInsetDivider()
+                                        AggressiveDelayRow(
+                                            initialDelay = currentDelay,
+                                            onDelayChanged = { viewModel.changeDelay(appModel.packageName, it) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -346,15 +490,17 @@ fun AppManagementDialog(
                     Column {
                         PremiumSectionLabel("Thao tác")
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            ManagementToggleRow(
-                                title = "Kệ Đóng Băng",
-                                subtitle = "Tự vô hiệu hóa hoàn toàn sau khi thoát",
-                                icon = Icons.Filled.AcUnit,
-                                accent = PremiumAccent.Teal,
-                                checked = appModel.isFrozenShelf,
-                                onCheckedChange = { viewModel.toggleFrozenShelf(appModel.packageName, it) }
-                            )
-                            PremiumInsetDivider()
+                            if (isShizukuAvailable) {
+                                ManagementToggleRow(
+                                    title = "Kệ Đóng Băng",
+                                    subtitle = "Tự vô hiệu hóa hoàn toàn sau khi thoát (không thể chạy nếu không mở)",
+                                    icon = Icons.Filled.AcUnit,
+                                    accent = PremiumAccent.Teal,
+                                    checked = appModel.isFrozenShelf,
+                                    onCheckedChange = { viewModel.toggleFrozenShelf(appModel.packageName, it) }
+                                )
+                                PremiumInsetDivider()
+                            }
                             ManagementToggleRow(
                                 title = "Ẩn khỏi danh sách",
                                 subtitle = "Không hiển thị trong danh sách ứng dụng chính",
@@ -363,21 +509,23 @@ fun AppManagementDialog(
                                 checked = appModel.isHidden,
                                 onCheckedChange = { viewModel.toggleHideApp(appModel.packageName, it) }
                             )
-                            PremiumInsetDivider()
-                            ManagementToggleRow(
-                                title = "Vô hiệu hóa ứng dụng",
-                                subtitle = if (appModel.isDisabled) {
-                                    "Ứng dụng đang bị ẩn khỏi launcher và ngừng hoạt động"
-                                } else {
-                                    "Ẩn ứng dụng khỏi launcher và ngăn hoạt động"
-                                },
-                                icon = Icons.Filled.PowerSettingsNew,
-                                accent = PremiumAccent.Pink,
-                                checked = appModel.isDisabled,
-                                onCheckedChange = { disabled ->
-                                    viewModel.setAppDisabled(appModel.packageName, disabled)
-                                }
-                            )
+                            if (isShizukuAvailable) {
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Vô hiệu hóa ứng dụng",
+                                    subtitle = if (appModel.isDisabled) {
+                                        "Ứng dụng đang bị ẩn khỏi launcher và ngừng hoạt động"
+                                    } else {
+                                        "Ẩn ứng dụng khỏi launcher và ngăn hoạt động hoàn toàn"
+                                    },
+                                    icon = Icons.Filled.PowerSettingsNew,
+                                    accent = PremiumAccent.Pink,
+                                    checked = appModel.isDisabled,
+                                    onCheckedChange = { disabled ->
+                                        viewModel.setAppDisabled(appModel.packageName, disabled)
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -431,20 +579,20 @@ private fun AppIdentityCard(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 20.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (iconBitmap != null) {
-                Image(iconBitmap, contentDescription = null, modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)))
+                Image(iconBitmap, contentDescription = null, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
             } else {
                 Box(
-                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label.take(1), fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                    Text(label.take(1), fontSize = 18.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            Spacer(Modifier.width(18.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(packageName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
@@ -465,13 +613,13 @@ private fun AppIdentityCard(
 @Composable
 private fun ManagementMetricRow(icon: ImageVector, accent: Color, title: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 24.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(20.dp))
-        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-        Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -485,16 +633,16 @@ private fun ManagementSelectionRow(
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 78.dp).clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 13.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(20.dp))
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Đã chọn", tint = PremiumAccent.Blue, modifier = Modifier.size(22.dp))
+        if (selected) Icon(Icons.Filled.CheckCircle, contentDescription = "Đã chọn", tint = PremiumAccent.Blue, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -510,26 +658,27 @@ private fun ManagementToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 82.dp)
+            .heightIn(min = 56.dp)
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 24.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(20.dp))
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
 private fun ManagementInfoRow(message: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Info, contentDescription = null, tint = PremiumAccent.Orange, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(20.dp))
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.Info, contentDescription = null, tint = PremiumAccent.Orange, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
         Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -537,19 +686,19 @@ private fun ManagementInfoRow(message: String) {
 @Composable
 private fun AggressiveDelayRow(initialDelay: Int, onDelayChanged: (Int) -> Unit) {
     var delay by remember(initialDelay) { mutableFloatStateOf(initialDelay.toFloat()) }
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Bolt, contentDescription = null, tint = PremiumAccent.Orange, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(20.dp))
-            Text("Khoảng trễ trước khi ép dừng", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text("${delay.toInt()} giây", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Filled.Bolt, contentDescription = null, tint = PremiumAccent.Orange, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(14.dp))
+            Text("Khoảng trễ trước khi ép dừng", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text("${delay.toInt()} giây", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Slider(
             value = delay,
             onValueChange = { delay = it },
             onValueChangeFinished = { onDelayChanged(delay.toInt()) },
             valueRange = 10f..1200f,
-            modifier = Modifier.padding(start = 48.dp)
+            modifier = Modifier.padding(start = 36.dp)
         )
     }
 }

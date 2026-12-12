@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nobg.app.shell.PrivilegedShell
+import com.nobg.app.shizuku.ShizukuManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -190,7 +191,7 @@ private fun SystemListDetailScreen(
         state = LoadState.Loading
         state = withContext(Dispatchers.IO) {
             try {
-                if (!PrivilegedShell.isReady()) {
+                if (!ShizukuManager.ensurePrivilegedBackend()) {
                     LoadState.Error("Chưa có quyền shell — hãy bật Shizuku hoặc kết nối ADB trong Cài đặt trước.")
                 } else {
                     LoadState.Success(loadList(type, context))
@@ -395,33 +396,57 @@ private suspend fun loadUidToPackageMap(): Map<Int, String> {
 private suspend fun loadDozeWhitelist(context: Context): List<SystemListItem> {
     val out = execShell("dumpsys deviceidle whitelist")
     val items = mutableListOf<SystemListItem>()
-    out.lineSequence().forEach lineLoop@ { line ->
+    out.lineSequence().forEach { line ->
         val t = line.trim()
+        if (t.isBlank()) return@forEach
+
+        // Modern Android CSV format: "system-excidle,com.pkg,10123" / "system,com.pkg,10123" / "user,com.pkg,10123"
+        val csvParts = t.split(',')
+        if (csvParts.size >= 2 && csvParts[1].contains('.')) {
+            val tag = csvParts[0].trim().lowercase()
+            val pkg = csvParts[1].trim()
+            val badge = when {
+                tag.startsWith("user") -> "Người dùng"
+                tag.startsWith("temp") -> "Tạm thời"
+                else -> "Hệ thống"
+            }
+            val color = when {
+                tag.startsWith("user") -> Color(0xFF2E7D32)
+                tag.startsWith("temp") -> Color(0xFFF9A825)
+                else -> Color(0xFF1565C0)
+            }
+            items.add(
+                SystemListItem(
+                    title = labelOf(context, pkg),
+                    subtitle = pkg,
+                    badge = badge,
+                    badgeColor = color
+                )
+            )
+            return@forEach
+        }
+
+        // Legacy colon format
         val pkgPart = when {
-            t.startsWith("system whitelist:") || t.startsWith("system idle whitelist:") -> {
-                t.substringAfter(":").trim()
-            }
-            t.startsWith("user whitelist:") -> t.substringAfter(":").trim()
-            t.startsWith("temp whitelist:") || t.startsWith("temporary whitelist:") -> {
-                t.substringAfter(":").trim()
-            }
+            t.startsWith("system whitelist:", ignoreCase = true) || t.startsWith("system idle whitelist:", ignoreCase = true) -> t.substringAfter(":").trim()
+            t.startsWith("user whitelist:", ignoreCase = true) -> t.substringAfter(":").trim()
+            t.startsWith("temp whitelist:", ignoreCase = true) || t.startsWith("temporary whitelist:", ignoreCase = true) -> t.substringAfter(":").trim()
             else -> null
         }
-        pkgPart?.let { raw ->
-            raw.split(',').map { it.trim() }.filter { it.isNotBlank() }.forEach { pkg ->
-                val base = pkg.substringBefore("(").trim()
-                val isTemp = t.startsWith("temp")
-                items.add(
-                    SystemListItem(
-                        title = labelOf(context, base),
-                        subtitle = base,
-                        badge = if (isTemp) "Tạm thời" else if (t.startsWith("system")) "Hệ thống" else "Người dùng"
-                    )
+        pkgPart?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }?.forEach { pkg ->
+            val base = pkg.substringBefore("(").trim()
+            val isTemp = t.startsWith("temp", ignoreCase = true)
+            val isSys = t.startsWith("system", ignoreCase = true)
+            items.add(
+                SystemListItem(
+                    title = labelOf(context, base),
+                    subtitle = base,
+                    badge = if (isTemp) "Tạm thời" else if (isSys) "Hệ thống" else "Người dùng"
                 )
-            }
+            )
         }
     }
-    return items.distinctBy { it.subtitle }.sortedBy { it.title }
+    return items.distinctBy { it.subtitle }.sortedBy { it.title.lowercase() }
 }
 
 // 📶 Data Saver Whitelist/Blacklist
@@ -433,14 +458,47 @@ private suspend fun loadNetworkWhitelist(context: Context): List<SystemListItem>
     out.lineSequence().forEach { line ->
         val t = line.trim()
         when {
-            t.startsWith("restrictBackground whitelist:") -> section = "WHITELIST"
-            t.startsWith("restrictBackground blacklist:") -> section = "BLACKLIST"
-            t.isBlank() && section != null && !line.startsWith(" ") -> section = null
+            t.startsWith("restrictBackground whitelist:", ignoreCase = true) ||
+                t.startsWith("Power save whitelist", ignoreCase = true) ||
+                t.startsWith("Restrict background whitelist", ignoreCase = true) -> {
+                section = "WHITELIST"
+                return@forEach
+            }
+            t.startsWith("restrictBackground blacklist:", ignoreCase = true) ||
+                t.startsWith("Restrict background blacklist", ignoreCase = true) -> {
+                section = "BLACKLIST"
+                return@forEach
+            }
+            t.startsWith("UID policies:", ignoreCase = true) -> {
+                section = "UID_POLICIES"
+                return@forEach
+            }
+            t.isBlank() || (!line.startsWith(" ") && !line.startsWith("\t") && section != null) -> {
+                section = null
+            }
         }
-        if (section != null && t.isNotEmpty() && !t.startsWith("restrictBackground")) {
-            Regex("\\d{4,6}").findAll(t).forEach matchLoop@ { m ->
-                val uid = m.value.toIntOrNull() ?: return@matchLoop
-                val pkg = uidMap[uid] ?: return@matchLoop
+
+        if (section == "UID_POLICIES") {
+            val uidMatch = Regex("UID=(\\d+)").find(t)
+            val uid = uidMatch?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+            val pkg = uidMap[uid] ?: return@forEach
+            val isAllow = t.contains("ALLOW_METERED_BACKGROUND", ignoreCase = true)
+            val isReject = t.contains("REJECT_METERED_BACKGROUND", ignoreCase = true)
+            if (isAllow || isReject) {
+                items.add(
+                    SystemListItem(
+                        title = labelOf(context, pkg),
+                        subtitle = pkg,
+                        badge = if (isAllow) "Whitelist" else "Blacklist",
+                        badgeColor = if (isAllow) Color(0xFF2E7D32) else Color(0xFFC62828)
+                    )
+                )
+            }
+        } else if (section != null && t.isNotEmpty()) {
+            if (t.contains("false", ignoreCase = true)) return@forEach
+            Regex("\\d{4,6}").findAll(t).forEach { m ->
+                val uid = m.value.toIntOrNull() ?: return@forEach
+                val pkg = uidMap[uid] ?: return@forEach
                 items.add(
                     SystemListItem(
                         title = labelOf(context, pkg),
@@ -452,18 +510,36 @@ private suspend fun loadNetworkWhitelist(context: Context): List<SystemListItem>
             }
         }
     }
-    return items.distinctBy { it.subtitle + it.badge }.sortedBy { it.title }
+    return items.distinctBy { it.subtitle + it.badge }.sortedBy { it.title.lowercase() }
 }
 
-// 🪫 Standby Buckets (truy vấn từng app, giới hạn song song 8)
+private fun normalizeStandbyBucket(raw: String): String {
+    val clean = raw.trim().lowercase()
+    return when (clean) {
+        "5", "exempted" -> "exempted"
+        "10", "active" -> "active"
+        "20", "working_set" -> "working_set"
+        "30", "frequent" -> "frequent"
+        "40", "rare" -> "rare"
+        "45", "restricted" -> "restricted"
+        "50", "never" -> "never"
+        else -> clean
+    }
+}
+
+// 🪫 Standby Buckets (chunked shell commands cho tốc độ cao)
 private suspend fun loadStandbyBuckets(context: Context): List<SystemListItem> {
-    val out = execShell("pm list packages -U")
+    val out = execShell("pm list packages -3")
     val pkgs = out.lineSequence()
-        .mapNotNull { Regex("package:(\\S+)\\s+uid:(\\d+)").find(it)?.groupValues?.get(1) }
+        .mapNotNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("package:")) trimmed.removePrefix("package:").trim() else null
+        }
         .toList()
 
-    val semaphore = Semaphore(8)
+    val bucketOrder = listOf("restricted", "rare", "frequent", "working_set", "active", "exempted", "never")
     val bucketColors = mapOf(
+        "exempted" to Color(0xFF00897B),
         "active" to Color(0xFF2E7D32),
         "working_set" to Color(0xFF1565C0),
         "frequent" to Color(0xFFF9A825),
@@ -472,6 +548,7 @@ private suspend fun loadStandbyBuckets(context: Context): List<SystemListItem> {
         "never" to Color(0xFF757575)
     )
     val bucketLabels = mapOf(
+        "exempted" to "Miễn trừ",
         "active" to "Đang dùng",
         "working_set" to "Hay dùng",
         "frequent" to "Thường xuyên",
@@ -480,122 +557,103 @@ private suspend fun loadStandbyBuckets(context: Context): List<SystemListItem> {
         "never" to "Chưa dùng"
     )
 
-    return kotlinx.coroutines.coroutineScope {
-        pkgs.map { pkg ->
-            async {
-                semaphore.withPermit {
-                    try {
-                        val b = execShell("am get-standby-bucket $pkg").trim().lowercase()
-                        if (b.isBlank() || b == "unknown") return@withPermit null
-                        SystemListItem(
-                            title = labelOf(context, pkg),
-                            subtitle = pkg,
-                            badge = bucketLabels[b] ?: b,
-                            badgeColor = bucketColors[b]
-                        )
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            }
-        }.awaitAll().filterNotNull()
-            .sortedWith { a, b ->
-                val byBucket = bucketLabels.keys.indexOf(a.badge).compareTo(bucketLabels.keys.indexOf(b.badge))
-                if (byBucket != 0) byBucket else a.title.compareTo(b.title)
-            }
-    }
-}
-
-// 🚫 AppOps nền bị chặn
-private suspend fun loadBackgroundAppOps(context: Context): List<SystemListItem> {
-    val out = execShell("dumpsys appops")
-    val targetOps = setOf("RUN_IN_BACKGROUND", "RUN_ANY_IN_BACKGROUND", "START_FOREGROUND")
-    val deniedModes = setOf("deny", "ignore")
-
-    val items = mutableListOf<SystemListItem>()
-    var currentPkg: String? = null
-    val deniedOps = mutableListOf<String>()
-
-    fun flush() {
-        val pkg = currentPkg ?: return
-        if (deniedOps.isNotEmpty()) {
-            items.add(
-                SystemListItem(
+    val rawItems = mutableListOf<Pair<String, SystemListItem>>()
+    pkgs.chunked(35).forEach { chunk ->
+        val cmd = chunk.joinToString("; ") { pkg -> "echo PKG:$pkg:\$(am get-standby-bucket $pkg 2>/dev/null)" }
+        val res = execShell(cmd)
+        res.lineSequence().forEach { line ->
+            if (!line.startsWith("PKG:")) return@forEach
+            val parts = line.removePrefix("PKG:").split(":", limit = 2)
+            if (parts.size < 2) return@forEach
+            val pkg = parts[0].trim()
+            val normalized = normalizeStandbyBucket(parts[1])
+            if (normalized.isBlank() || normalized == "unknown") return@forEach
+            rawItems.add(
+                normalized to SystemListItem(
                     title = labelOf(context, pkg),
                     subtitle = pkg,
-                    badge = deniedOps.joinToString(" + ").replace("_", " "),
-                    badgeColor = Color(0xFFC62828)
+                    badge = bucketLabels[normalized] ?: normalized,
+                    badgeColor = bucketColors[normalized]
                 )
             )
         }
-        deniedOps.clear()
     }
 
-    out.lineSequence().forEach { line ->
-        val pkgMatch = Regex("^\\s*Package (\\S+):").find(line)
-        if (pkgMatch != null) {
-            flush()
-            currentPkg = pkgMatch.groupValues[1]
-            return@forEach
-        }
-        val t = line.trim()
-        val opMatch = Regex("^(RUN_IN_BACKGROUND|RUN_ANY_IN_BACKGROUND|START_FOREGROUND):\\s*mode=([a-z]+)").find(t)
-        if (opMatch != null && opMatch.groupValues[1] in targetOps && opMatch.groupValues[2] in deniedModes) {
-            deniedOps.add(opMatch.groupValues[1])
-        }
-    }
-    flush()
-    return items.sortedBy { it.title }
+    return rawItems
+        .sortedWith(compareBy<Pair<String, SystemListItem>> {
+            val idx = bucketOrder.indexOf(it.first)
+            if (idx == -1) 99 else idx
+        }.thenBy { it.second.title.lowercase() })
+        .map { it.second }
 }
 
-// 📊 Usage Stats granted
-private suspend fun loadUsageStatsAccess(context: Context): List<SystemListItem> {
-    val out = execShell("dumpsys usagestats")
-    val uidMap = loadUidToPackageMap()
-    val uids = mutableSetOf<Int>()
-    var inGranted = false
-    out.lineSequence().forEach { line ->
-        val trimmed = line.trim()
-        if (!inGranted) {
-            if (trimmed.contains("granted:")) inGranted = true
-        } else {
-            when {
-                trimmed.startsWith("granted") -> {}
-                trimmed.isEmpty() || line.startsWith("  ") || trimmed.startsWith("android:uid") -> {
-                    Regex("\\d{4,6}").findAll(line).forEach { m ->
-                        m.value.toIntOrNull()?.let { uids.add(it) }
-                    }
-                }
-                else -> inGranted = false
+// 🚫 AppOps nền bị chặn (dùng appops query-op siêu nhanh, tránh tràn Binder)
+private suspend fun loadBackgroundAppOps(context: Context): List<SystemListItem> {
+    val opsToCheck = listOf(
+        "RUN_IN_BACKGROUND" to "BG",
+        "RUN_ANY_IN_BACKGROUND" to "AnyBG",
+        "START_FOREGROUND" to "FGS",
+        "WAKE_LOCK" to "WakeLock"
+    )
+    val pkgToOps = linkedMapOf<String, MutableSet<String>>()
+
+    for ((op, shortLabel) in opsToCheck) {
+        for (mode in listOf("ignore", "deny")) {
+            val out = try {
+                execShell("appops query-op $op $mode 2>/dev/null")
+            } catch (_: Exception) {
+                ""
+            }
+            out.lineSequence().map { it.trim() }.filter { it.isNotBlank() && it.contains('.') && !it.startsWith("Error") }.forEach { pkg ->
+                pkgToOps.getOrPut(pkg) { linkedSetOf() }.add(shortLabel)
             }
         }
     }
-    return uids.mapNotNull { uid ->
-        val pkg = uidMap[uid] ?: return@mapNotNull null
+
+    return pkgToOps.map { (pkg, ops) ->
         SystemListItem(
             title = labelOf(context, pkg),
             subtitle = pkg,
-            badge = "UID $uid"
+            badge = ops.joinToString(" · "),
+            badgeColor = Color(0xFFC62828)
         )
-    }.sortedBy { it.title }
+    }.sortedBy { it.title.lowercase() }
 }
 
-// 🔔 Notification Listeners
-private suspend fun loadNotificationListeners(context: Context): List<SystemListItem> {
-    val out = execShell("dumpsys notification --noredact | grep -E \"mListeners|mNotificationListeners|activeNotificationListeners\"")
-    val pkgs = mutableSetOf<String>()
-    out.lineSequence().forEach { line ->
-        Regex("ComponentInfo\\{([^/]+)/").findAll(line).forEach { m ->
-            pkgs.add(m.groupValues[1])
-        }
-    }
+// 📊 Usage Stats granted (dùng appops query-op siêu nhanh)
+private suspend fun loadUsageStatsAccess(context: Context): List<SystemListItem> {
+    val out = execShell("appops query-op GET_USAGE_STATS allow 2>/dev/null")
+    val pkgs = out.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it.contains('.') && !it.startsWith("Error") }
+        .toSet()
+
     return pkgs.map { pkg ->
         SystemListItem(
             title = labelOf(context, pkg),
             subtitle = pkg,
-            badge = "Listener"
+            badge = "Đã cấp",
+            badgeColor = Color(0xFF2E7D32)
         )
-    }.sortedBy { it.title }
+    }.sortedBy { it.title.lowercase() }
+}
+
+// 🔔 Notification Listeners
+private suspend fun loadNotificationListeners(context: Context): List<SystemListItem> {
+    val out = execShell("settings get secure enabled_notification_listeners")
+    val trimmed = out.trim()
+    if (trimmed.isBlank() || trimmed == "null") return emptyList()
+    val pkgs = trimmed.split(':')
+        .mapNotNull { comp -> comp.substringBefore('/').trim().takeIf { it.isNotBlank() && it.contains('.') } }
+        .distinct()
+    return pkgs.map { pkg ->
+        SystemListItem(
+            title = labelOf(context, pkg),
+            subtitle = pkg,
+            badge = "Listener",
+            badgeColor = Color(0xFF1565C0)
+        )
+    }.sortedBy { it.title.lowercase() }
 }
 
 // ♿ Accessibility Services
@@ -609,9 +667,10 @@ private suspend fun loadAccessibilityServices(context: Context): List<SystemList
         if (pkg.isBlank()) null else SystemListItem(
             title = labelOf(context, pkg),
             subtitle = component.trim(),
-            badge = "Bật"
+            badge = "Bật",
+            badgeColor = Color(0xFF2E7D32)
         )
-    }.sortedBy { it.title }
+    }.sortedBy { it.title.lowercase() }
 }
 
 // 🏛️ Device Admins
@@ -621,15 +680,20 @@ private suspend fun loadDeviceAdmins(context: Context): List<SystemListItem> {
     var inSection = false
     out.lineSequence().forEach { line ->
         val t = line.trim()
-        when {
-            t.contains("Enabled Device Admins", ignoreCase = true) ||
-                t.contains("Active Device Admins", ignoreCase = true) -> inSection = true
-            t.isBlank() || (line.isNotBlank() && line.startsWith("  ") && !line.startsWith("    ")) -> inSection = false
+        if (t.contains("Enabled Device Admins", ignoreCase = true) ||
+            t.contains("Active Device Admins", ignoreCase = true)
+        ) {
+            inSection = true
+            return@forEach
         }
-        if (inSection) {
-            val pkgMatch = Regex("^Package\\s+(\\S+?)\\s*:?$").find(t)
-            val pkg = pkgMatch?.groupValues?.get(1)?.trimEnd(':')
-                ?: Regex("ComponentInfo\\{([^/]+)/").find(t)?.groupValues?.get(1)
+        if (inSection && t.startsWith("mPasswordOwner")) {
+            inSection = false
+            return@forEach
+        }
+        if (inSection && t.isNotBlank()) {
+            val pkg = Regex("ComponentInfo\\{([^/]+)/").find(t)?.groupValues?.get(1)
+                ?: Regex("AdminInfo\\{([^/]+)/").find(t)?.groupValues?.get(1)
+                ?: Regex("^Package\\s+(\\S+?)\\s*:?$").find(t)?.groupValues?.get(1)?.trimEnd(':')
                 ?: return@forEach
             items.add(
                 SystemListItem(
@@ -641,44 +705,63 @@ private suspend fun loadDeviceAdmins(context: Context): List<SystemListItem> {
             )
         }
     }
-    return items.distinctBy { it.subtitle }.sortedBy { it.title }
+    return items.distinctBy { it.subtitle }.sortedBy { it.title.lowercase() }
 }
 
 // 😴 App Hibernation (Android 12+)
 private suspend fun loadAppHibernation(context: Context): List<SystemListItem> {
-    val probe = try {
-        execShell("cmd hibernation get-application-hibernation-state 0 android").trim()
-    } catch (e: Exception) {
-        throw RuntimeException("Thiết bị không hỗ trợ App Hibernation (cần Android 12+): ${e.message}")
+    val probeNew = try {
+        execShell("cmd app_hibernation get-state android 2>&1").trim()
+    } catch (_: Exception) {
+        ""
     }
-    if (probe != "true" && probe != "false") {
-        throw RuntimeException("Phản hồi lạ từ hệ thống: \"$probe\"")
+    val useNewCmd = probeNew == "true" || probeNew == "false"
+
+    if (!useNewCmd) {
+        val probeOld = try {
+            execShell("cmd hibernation get-application-hibernation-state 0 android 2>&1").trim()
+        } catch (e: Exception) {
+            throw RuntimeException("Thiết bị không hỗ trợ App Hibernation (cần Android 12+): ${e.message}")
+        }
+        if (probeOld != "true" && probeOld != "false") {
+            throw RuntimeException("Thiết bị không hỗ trợ App Hibernation: \"$probeOld\"")
+        }
     }
 
-    val out = execShell("pm list packages -U")
+    val out = execShell("pm list packages -3")
     val pkgs = out.lineSequence()
-        .mapNotNull { Regex("package:(\\S+)\\s+uid:(\\d+)").find(it)?.groupValues?.get(1) }
+        .mapNotNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("package:")) trimmed.removePrefix("package:").trim() else null
+        }
         .toList()
 
-    val semaphore = Semaphore(8)
-    return kotlinx.coroutines.coroutineScope {
-        pkgs.map { pkg ->
-            async {
-                semaphore.withPermit {
-                    try {
-                        val h = execShell("cmd hibernation get-application-hibernation-state 0 $pkg").trim()
-                        if (h != "true") return@withPermit null
-                        SystemListItem(
-                            title = labelOf(context, pkg),
-                            subtitle = pkg,
-                            badge = "Ngủ đông",
-                            badgeColor = Color(0xFF6A1B9A)
-                        )
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
+    val items = mutableListOf<SystemListItem>()
+    pkgs.chunked(35).forEach { chunk ->
+        val cmd = chunk.joinToString("; ") { pkg ->
+            if (useNewCmd) {
+                "echo PKG:$pkg:\$(cmd app_hibernation get-state $pkg 2>/dev/null)"
+            } else {
+                "echo PKG:$pkg:\$(cmd hibernation get-application-hibernation-state 0 $pkg 2>/dev/null)"
             }
-        }.awaitAll().filterNotNull().sortedBy { it.title }
+        }
+        val res = execShell(cmd)
+        res.lineSequence().forEach { line ->
+            if (!line.startsWith("PKG:")) return@forEach
+            val parts = line.removePrefix("PKG:").split(":", limit = 2)
+            if (parts.size < 2) return@forEach
+            val pkg = parts[0].trim()
+            if (parts[1].trim() == "true") {
+                items.add(
+                    SystemListItem(
+                        title = labelOf(context, pkg),
+                        subtitle = pkg,
+                        badge = "Ngủ đông",
+                        badgeColor = Color(0xFF6A1B9A)
+                    )
+                )
+            }
+        }
     }
+    return items.sortedBy { it.title.lowercase() }
 }

@@ -22,7 +22,21 @@ object AppOps {
     const val RUN_ANY_IN_BACKGROUND = "RUN_ANY_IN_BACKGROUND"
     const val POST_NOTIFICATION = "POST_NOTIFICATION"
     const val START_FOREGROUND = "START_FOREGROUND"
+    const val WAKE_LOCK = "WAKE_LOCK"
+    const val SCHEDULE_EXACT_ALARM = "SCHEDULE_EXACT_ALARM"
+    const val USE_EXACT_ALARM = "USE_EXACT_ALARM"
     val ALL = listOf(RUN_IN_BACKGROUND, RUN_ANY_IN_BACKGROUND, POST_NOTIFICATION, START_FOREGROUND)
+}
+
+data class AppBackgroundControlState(
+    val blockRunInBg: Boolean = false,
+    val blockWakeLock: Boolean = false,
+    val blockAutoWake: Boolean = false,
+    val isHibernated: Boolean = false,
+    val isStandbyRestricted: Boolean = false
+) {
+    val isStrictLocked: Boolean
+        get() = blockRunInBg && blockWakeLock && blockAutoWake && isStandbyRestricted
 }
 
 object ShizukuManager {
@@ -408,6 +422,112 @@ object ShizukuManager {
                 exec("appops set $packageName ${AppOps.POST_NOTIFICATION} allow")
             }
             BackgroundPowerState.UNKNOWN -> {}
+        }
+    }
+
+    suspend fun getAppBackgroundControlState(packageName: String): AppBackgroundControlState {
+        if (!ensurePrivilegedBackend()) return AppBackgroundControlState()
+        val cmd = buildString {
+            append("echo BG1:\$(appops get $packageName ${AppOps.RUN_IN_BACKGROUND} 2>/dev/null); ")
+            append("echo BG2:\$(appops get $packageName ${AppOps.RUN_ANY_IN_BACKGROUND} 2>/dev/null); ")
+            append("echo WL:\$(appops get $packageName ${AppOps.WAKE_LOCK} 2>/dev/null); ")
+            append("echo FGS:\$(appops get $packageName ${AppOps.START_FOREGROUND} 2>/dev/null); ")
+            append("echo ALM:\$(appops get $packageName ${AppOps.SCHEDULE_EXACT_ALARM} 2>/dev/null); ")
+            append("echo HIB:\$(cmd app_hibernation get-state $packageName 2>/dev/null); ")
+            append("echo BKT:\$(am get-standby-bucket $packageName 2>/dev/null)")
+        }
+        val out = exec(cmd)
+        var bg1 = ""
+        var bg2 = ""
+        var wl = ""
+        var fgs = ""
+        var alm = ""
+        var hib = ""
+        var bkt = ""
+        out.lineSequence().forEach { line ->
+            when {
+                line.startsWith("BG1:") -> bg1 = line.removePrefix("BG1:")
+                line.startsWith("BG2:") -> bg2 = line.removePrefix("BG2:")
+                line.startsWith("WL:") -> wl = line.removePrefix("WL:")
+                line.startsWith("FGS:") -> fgs = line.removePrefix("FGS:")
+                line.startsWith("ALM:") -> alm = line.removePrefix("ALM:")
+                line.startsWith("HIB:") -> hib = line.removePrefix("HIB:").trim()
+                line.startsWith("BKT:") -> bkt = line.removePrefix("BKT:").trim()
+            }
+        }
+        fun isBlocked(raw: String): Boolean =
+            raw.contains("ignore", ignoreCase = true) || raw.contains("deny", ignoreCase = true)
+
+        return AppBackgroundControlState(
+            blockRunInBg = isBlocked(bg1) || isBlocked(bg2),
+            blockWakeLock = isBlocked(wl),
+            blockAutoWake = isBlocked(fgs) || isBlocked(alm),
+            isHibernated = hib.equals("true", ignoreCase = true),
+            isStandbyRestricted = bkt == "45" || bkt.contains("RESTRICTED", ignoreCase = true)
+        )
+    }
+
+    suspend fun setBlockRunInBackground(packageName: String, block: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        val mode = if (block) "ignore" else "allow"
+        exec(
+            "appops set $packageName ${AppOps.RUN_IN_BACKGROUND} $mode; " +
+                "appops set $packageName ${AppOps.RUN_ANY_IN_BACKGROUND} $mode"
+        )
+    }
+
+    suspend fun setBlockWakeLock(packageName: String, block: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        val mode = if (block) "ignore" else "allow"
+        exec("appops set $packageName ${AppOps.WAKE_LOCK} $mode")
+    }
+
+    suspend fun setBlockAutoWake(packageName: String, block: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        val fgsMode = if (block) "ignore" else "allow"
+        val alarmMode = if (block) "deny" else "default"
+        exec(
+            "appops set $packageName ${AppOps.START_FOREGROUND} $fgsMode; " +
+                "appops set $packageName ${AppOps.SCHEDULE_EXACT_ALARM} $alarmMode 2>/dev/null; " +
+                "appops set $packageName ${AppOps.USE_EXACT_ALARM} $alarmMode 2>/dev/null; " +
+                "appops set $packageName BOOT_COMPLETED $fgsMode 2>/dev/null"
+        )
+    }
+
+    suspend fun setAppHibernation(packageName: String, hibernate: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        val flag = if (hibernate) "true" else "false"
+        exec("cmd app_hibernation set-state $packageName $flag 2>/dev/null || cmd hibernation set-application-hibernation-state 0 $packageName $flag 2>/dev/null")
+    }
+
+    suspend fun setStrictBackgroundLock(packageName: String, lock: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        if (lock) {
+            exec(
+                "appops set $packageName ${AppOps.RUN_IN_BACKGROUND} ignore; " +
+                    "appops set $packageName ${AppOps.RUN_ANY_IN_BACKGROUND} ignore; " +
+                    "appops set $packageName ${AppOps.WAKE_LOCK} ignore; " +
+                    "appops set $packageName ${AppOps.START_FOREGROUND} ignore; " +
+                    "appops set $packageName ${AppOps.SCHEDULE_EXACT_ALARM} deny 2>/dev/null; " +
+                    "appops set $packageName ${AppOps.USE_EXACT_ALARM} deny 2>/dev/null; " +
+                    "appops set $packageName BOOT_COMPLETED ignore 2>/dev/null; " +
+                    "am set-standby-bucket $packageName restricted; " +
+                    "dumpsys deviceidle whitelist -$packageName; " +
+                    "cmd app_hibernation set-state $packageName true 2>/dev/null; " +
+                    "am force-stop $packageName"
+            )
+        } else {
+            exec(
+                "appops set $packageName ${AppOps.RUN_IN_BACKGROUND} allow; " +
+                    "appops set $packageName ${AppOps.RUN_ANY_IN_BACKGROUND} allow; " +
+                    "appops set $packageName ${AppOps.WAKE_LOCK} allow; " +
+                    "appops set $packageName ${AppOps.START_FOREGROUND} allow; " +
+                    "appops set $packageName ${AppOps.SCHEDULE_EXACT_ALARM} default 2>/dev/null; " +
+                    "appops set $packageName ${AppOps.USE_EXACT_ALARM} default 2>/dev/null; " +
+                    "appops set $packageName BOOT_COMPLETED allow 2>/dev/null; " +
+                    "am set-standby-bucket $packageName working_set; " +
+                    "cmd app_hibernation set-state $packageName false 2>/dev/null"
+            )
         }
     }
 }

@@ -48,6 +48,7 @@ class MonitorService : Service() {
         const val NOTIF_ID = 1001
         const val POLL_INTERVAL_MS = 1_500L
         const val RECONCILE_EVERY_TICKS = (1800_000L / POLL_INTERVAL_MS).toInt() // ~30 minutes
+        const val ACTION_REFRESH_NOTIFICATION = "com.nobg.app.action.REFRESH_MONITOR_NOTIFICATION"
     }
 
     override fun onCreate() {
@@ -68,7 +69,12 @@ class MonitorService : Service() {
         loop()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
+            logBatteryState(applicationContext, force = true)
+        }
+        return START_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -244,6 +250,8 @@ class MonitorService : Service() {
             return
         }
 
+        if (!repo.isChargingPredictionNotifEnabled()) return
+
         val elapsedMs = System.currentTimeMillis() - chargingStartTime
         val pctGained = currentLevel - chargingStartLevel
         if (chargingStartLevel < 0 || elapsedMs < 120_000 || pctGained < 3 || timeToFullNotifSent) return
@@ -320,15 +328,18 @@ class MonitorService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val showBatteryInfo = repo.isOngoingNotifBatteryInfoEnabled()
         val chargingStateText = if (isCharging) "⚡ Đang sạc" else "🔋 Đang dùng pin"
         val batteryText = if (batteryPct >= 0) "$batteryPct% ($chargingStateText)" else "Đang theo dõi"
         val appsText = if (enabledApps > 0) "Đang tối ưu $enabledApps ứng dụng" else "Đang bảo vệ thiết bị"
 
-        val bigText = """
-            🛡️ Trạng thái: Đang bảo vệ & dọn app ngầm (${PrivilegedShell.getActiveBackendName()})
-            📊 Ứng dụng đã tối ưu: $enabledApps app
-            🔋 Trạng thái pin: $batteryText
-        """.trimIndent()
+        val bigText = buildString {
+            append("🛡️ Trạng thái: Đang bảo vệ & dọn app ngầm (${PrivilegedShell.getActiveBackendName()})\n")
+            append("📊 Ứng dụng đã tối ưu: $enabledApps app")
+            if (showBatteryInfo) {
+                append("\n🔋 Trạng thái pin: $batteryText")
+            }
+        }
 
         val notifTitle = "🛡️ NOBG — Đang bảo vệ hệ thống"
 

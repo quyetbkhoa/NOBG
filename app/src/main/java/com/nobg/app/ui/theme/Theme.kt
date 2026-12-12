@@ -88,42 +88,42 @@ private val LightColors = lightColorScheme(
 private val NobgTypography = Typography().let { base ->
     base.copy(
         headlineLarge = base.headlineLarge.copy(
-            fontSize = 34.sp,
-            lineHeight = 40.sp,
+            fontSize = 26.sp,
+            lineHeight = 32.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.4).sp
+            letterSpacing = (-0.2).sp
         ),
         titleLarge = base.titleLarge.copy(
-            fontSize = 32.sp,
-            lineHeight = 38.sp,
+            fontSize = 20.sp,
+            lineHeight = 26.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = (-0.3).sp
+            letterSpacing = (-0.1).sp
         ),
         titleMedium = base.titleMedium.copy(
-            fontSize = 18.sp,
-            lineHeight = 23.sp,
-            fontWeight = FontWeight.Medium
-        ),
-        titleSmall = base.titleSmall.copy(
-            fontSize = 17.sp,
+            fontSize = 16.sp,
             lineHeight = 22.sp,
             fontWeight = FontWeight.Medium
         ),
-        bodyLarge = base.bodyLarge.copy(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Normal),
-        bodyMedium = base.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal),
-        bodySmall = base.bodySmall.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal),
-        labelLarge = base.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-        labelMedium = base.labelMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-        labelSmall = base.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Normal)
+        titleSmall = base.titleSmall.copy(
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Medium
+        ),
+        bodyLarge = base.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
+        bodySmall = base.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp, fontWeight = FontWeight.Normal),
+        labelLarge = base.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+        labelMedium = base.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+        labelSmall = base.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Normal)
     )
 }
 
 private val NobgShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 /**
