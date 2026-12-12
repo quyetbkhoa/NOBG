@@ -83,13 +83,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Always start service on launch
+        // Sync MonitorService state (only runs if enabled in Settings AND at least 1 app uses NOBG/Shelf)
         lifecycleScope.launch {
             if (ShizukuManager.ensurePrivilegedBackend()) {
                 ShizukuManager.grantUsageStatsAccessToSelf(this@MainActivity)
                 viewModel.refreshShizukuStatus()
             }
-            startMonitorService()
+            MonitorService.syncServiceState(applicationContext)
         }
 
         val missingShizuku = !ShizukuManager.isShizukuRunning() || !ShizukuManager.hasPermission()
@@ -279,12 +279,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startMonitorService() {
-        val intent = Intent(this, MonitorService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
+        MonitorService.syncServiceStateAsync(applicationContext)
     }
 
     override fun onDestroy() {

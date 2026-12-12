@@ -49,10 +49,46 @@ class MonitorService : Service() {
         const val POLL_INTERVAL_MS = 1_500L
         const val RECONCILE_EVERY_TICKS = (1800_000L / POLL_INTERVAL_MS).toInt() // ~30 minutes
         const val ACTION_REFRESH_NOTIFICATION = "com.nobg.app.action.REFRESH_MONITOR_NOTIFICATION"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        suspend fun shouldRun(context: Context): Boolean {
+            val repo = NobgRepository(context.applicationContext)
+            if (!repo.isMonitorServiceEnabled()) return false
+            return repo.getEnabledApps().isNotEmpty() || repo.getFrozenShelfApps().isNotEmpty()
+        }
+
+        suspend fun syncServiceState(context: Context) {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, MonitorService::class.java)
+            if (shouldRun(appCtx)) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        appCtx.startForegroundService(intent)
+                    } else {
+                        appCtx.startService(intent)
+                    }
+                } catch (_: Exception) {}
+            } else {
+                try {
+                    appCtx.stopService(intent)
+                } catch (_: Exception) {}
+            }
+        }
+
+        fun syncServiceStateAsync(context: Context) {
+            val appCtx = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                syncServiceState(appCtx)
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         repo = NobgRepository(applicationContext)
         usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         isScreenInteractive = getSystemService(android.os.PowerManager::class.java).isInteractive
@@ -66,12 +102,25 @@ class MonitorService : Service() {
         registerReceiver(batteryReceiver, filter)
 
         startForeground(NOTIF_ID, buildNotification())
+        if (!repo.isMonitorServiceEnabled()) {
+            stopSelf()
+            return
+        }
         loop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!repo.isMonitorServiceEnabled()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
             logBatteryState(applicationContext, force = true)
+        }
+        scope.launch {
+            if (!shouldRun(applicationContext)) {
+                stopSelf()
+            }
         }
         return START_STICKY
     }
@@ -79,7 +128,10 @@ class MonitorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        unregisterReceiver(batteryReceiver)
+        isRunning = false
+        try {
+            unregisterReceiver(batteryReceiver)
+        } catch (_: Exception) {}
         scope.cancel()
         super.onDestroy()
     }

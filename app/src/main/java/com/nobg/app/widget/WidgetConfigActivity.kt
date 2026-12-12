@@ -55,7 +55,7 @@ class WidgetConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        ContextCompat.startForegroundService(this, Intent(this, MonitorService::class.java))
+        MonitorService.syncServiceStateAsync(applicationContext)
 
         // Set result to CANCELED first in case user backs out without saving
         setResult(Activity.RESULT_CANCELED)

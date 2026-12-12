@@ -47,7 +47,7 @@ class UnfreezeAndLaunchActivity : Activity() {
             return
         }
 
-        ContextCompat.startForegroundService(this, Intent(this, MonitorService::class.java))
+        MonitorService.syncServiceStateAsync(applicationContext)
 
         // Unfreeze first, THEN launch target app so Android OS accepts the launch intent on 1st click
         CoroutineScope(Dispatchers.IO).launch {

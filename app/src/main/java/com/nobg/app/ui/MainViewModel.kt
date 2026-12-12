@@ -454,11 +454,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleNobg(pkg: String, enable: Boolean, mode: NobgMode, delaySeconds: Int) {
         viewModelScope.launch {
             if (enable) repo.enableNobg(pkg, mode, delaySeconds) else repo.disableNobg(pkg)
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
         }
     }
 
     fun changeMode(pkg: String, mode: NobgMode) {
-        viewModelScope.launch { repo.changeMode(pkg, mode) }
+        viewModelScope.launch {
+            repo.changeMode(pkg, mode)
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
+        }
     }
 
     fun changeDelay(pkg: String, seconds: Int) {
@@ -466,11 +470,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun resetApp(pkg: String) {
-        viewModelScope.launch { repo.resetApp(pkg) }
+        viewModelScope.launch {
+            repo.resetApp(pkg)
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
+        }
     }
 
     fun resetAll() {
-        viewModelScope.launch { repo.resetAll() }
+        viewModelScope.launch {
+            repo.resetAll()
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
+        }
     }
 
     fun refreshShizukuStatus() {
@@ -496,6 +506,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             repo.toggleAppFrozenShelf(packageName, addToShelf)
             refreshDisabledPackages()
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
         }
     }
 

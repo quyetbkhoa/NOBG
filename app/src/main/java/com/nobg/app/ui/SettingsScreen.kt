@@ -391,6 +391,78 @@ fun SettingsScreen(
                 }
             }
 
+            // 🛡️ CHẾ ĐỘ NOBG (MONITOR SERVICE)
+            var monitorServiceEnabled by remember { mutableStateOf(repo.isMonitorServiceEnabled()) }
+            val allApps by viewModel.appList.collectAsState()
+            val nobgManagedCount = remember(allApps) {
+                allApps.count { it.config?.enabled == true || it.isFrozenShelf }
+            }
+            val monitorStatusText = when {
+                !monitorServiceEnabled -> "Đã tắt — MonitorService không chạy nền"
+                nobgManagedCount > 0 -> "Đang chạy — giám sát $nobgManagedCount ứng dụng NOBG / Kệ Đóng Băng"
+                else -> "Đang bật — chờ có ứng dụng bật chế độ NOBG mới khởi chạy"
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Chế độ NOBG (MonitorService)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "Mặc định tắt. Nếu tắt, app không chạy MonitorService và không hiện thông báo im lặng. Khi bật và có ứng dụng dùng chế độ NOBG/Kệ Đóng Băng thì dịch vụ mới chạy.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = monitorServiceEnabled,
+                            onCheckedChange = { enabled ->
+                                monitorServiceEnabled = enabled
+                                repo.setMonitorServiceEnabled(enabled)
+                                scope.launch(Dispatchers.IO) {
+                                    com.nobg.app.service.MonitorService.syncServiceState(context)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) {
+                                        if (nobgManagedCount > 0) "Đã bật Chế độ NOBG (MonitorService)"
+                                        else "Đã bật Chế độ NOBG — sẽ chạy khi có app bật mode NOBG"
+                                    } else {
+                                        "Đã tắt Chế độ NOBG (MonitorService)"
+                                    },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+                    Text(
+                        text = monitorStatusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (monitorServiceEnabled && nobgManagedCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
             // 🔔 THÔNG BÁO & CẢNH BÁO PIN / SẠC
             var chargingPredictionNotif by remember { mutableStateOf(repo.isChargingPredictionNotifEnabled()) }
             var fullBatterySoundNotif by remember { mutableStateOf(repo.isFullBatterySoundEnabled()) }
@@ -469,12 +541,14 @@ fun SettingsScreen(
                             onCheckedChange = { enabled ->
                                 ongoingBatteryInfoNotif = enabled
                                 repo.setOngoingNotifBatteryInfoEnabled(enabled)
-                                try {
-                                    val refreshIntent = Intent(context, com.nobg.app.service.MonitorService::class.java).apply {
-                                        action = com.nobg.app.service.MonitorService.ACTION_REFRESH_NOTIFICATION
-                                    }
-                                    context.startService(refreshIntent)
-                                } catch (_: Exception) {}
+                                if (com.nobg.app.service.MonitorService.isRunning) {
+                                    try {
+                                        val refreshIntent = Intent(context, com.nobg.app.service.MonitorService::class.java).apply {
+                                            action = com.nobg.app.service.MonitorService.ACTION_REFRESH_NOTIFICATION
+                                        }
+                                        context.startService(refreshIntent)
+                                    } catch (_: Exception) {}
+                                }
                             }
                         )
                     }

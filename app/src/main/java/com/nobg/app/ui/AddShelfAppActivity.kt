@@ -28,7 +28,7 @@ class AddShelfAppActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val repo = NobgRepository(applicationContext)
-        ContextCompat.startForegroundService(this, android.content.Intent(this, MonitorService::class.java))
+        MonitorService.syncServiceStateAsync(applicationContext)
 
         setContent {
             val themeMode = repo.getThemeMode()

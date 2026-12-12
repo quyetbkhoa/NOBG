@@ -28,6 +28,7 @@ class NobgRepository(private val context: Context) {
         private const val KEY_FULL_BATTERY_SOUND = "full_battery_sound_enabled"
         private const val KEY_CHARGING_PREDICTION_NOTIF = "charging_prediction_notif_enabled"
         private const val KEY_ONGOING_NOTIF_BATTERY_INFO = "ongoing_notif_battery_info_enabled"
+        private const val KEY_MONITOR_SERVICE_ENABLED = "monitor_service_enabled"
         private const val KEY_NOTIF_READ_GLOBAL_ENABLED = "notif_read_global_enabled"
         private const val KEY_NOTIF_READ_ONLY_BT = "notif_read_only_selected_bt"
         private const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
@@ -259,6 +260,13 @@ class NobgRepository(private val context: Context) {
 
     fun setOngoingNotifBatteryInfoEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_ONGOING_NOTIF_BATTERY_INFO, enabled).apply()
+    }
+
+    /** Mặc định TẮT: chỉ chạy MonitorService khi người dùng bật và có ít nhất 1 app dùng chế độ NOBG / Kệ Đóng Băng */
+    fun isMonitorServiceEnabled(): Boolean = prefs.getBoolean(KEY_MONITOR_SERVICE_ENABLED, false)
+
+    fun setMonitorServiceEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_MONITOR_SERVICE_ENABLED, enabled).apply()
     }
 
     suspend fun exportConfigJson(): String {
