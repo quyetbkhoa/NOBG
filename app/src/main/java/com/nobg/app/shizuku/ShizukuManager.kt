@@ -485,16 +485,16 @@ object ShizukuManager {
 
     suspend fun getStrictLockedPackages(): Set<String> {
         if (!ensurePrivilegedBackend()) return emptySet()
-        val bgOut = exec("appops query-op ${AppOps.RUN_IN_BACKGROUND} ignore 2>/dev/null")
-        val wlOut = exec("appops query-op ${AppOps.WAKE_LOCK} ignore 2>/dev/null")
-        val fgsOut = exec("appops query-op ${AppOps.START_FOREGROUND} ignore 2>/dev/null")
-        fun parsePkgs(raw: String): Set<String> = raw.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() && it.contains('.') && !it.startsWith("Error") }
-            .toSet()
-        val bgSet = parsePkgs(bgOut)
-        val wlSet = parsePkgs(wlOut)
-        val fgsSet = parsePkgs(fgsOut)
+        suspend fun queryBlocked(op: String): Set<String> {
+            val out = exec("appops query-op $op ignore 2>/dev/null; appops query-op $op deny 2>/dev/null")
+            return out.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it.contains('.') && !it.startsWith("Error") }
+                .toSet()
+        }
+        val bgSet = queryBlocked(AppOps.RUN_IN_BACKGROUND) + queryBlocked(AppOps.RUN_ANY_IN_BACKGROUND)
+        val wlSet = queryBlocked(AppOps.WAKE_LOCK)
+        val fgsSet = queryBlocked(AppOps.START_FOREGROUND)
         return bgSet.intersect(wlSet).intersect(fgsSet)
     }
 

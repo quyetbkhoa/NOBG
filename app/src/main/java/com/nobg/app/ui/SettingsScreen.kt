@@ -397,7 +397,7 @@ fun SettingsScreen(
             }
 
             // 🛡️ CHẾ ĐỘ NOBG & KỆ ĐÓNG BĂNG (MONITOR SERVICE)
-            val allApps by viewModel.appList.collectAsState()
+            val allApps by viewModel.allApps.collectAsState()
             val nobgOnlyCount = remember(allApps) {
                 allApps.count { it.config?.enabled == true }
             }

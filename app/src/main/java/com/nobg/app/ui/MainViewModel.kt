@@ -163,7 +163,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         installed.map { model ->
             val pState = powerStates[model.packageName] ?: BackgroundPowerState.OPTIMIZED
             val isHidden = model.packageName in hiddenSet
-            val isDisabled = model.packageName in disabledSet
+            val isDisabled = model.isDisabled || (model.packageName in disabledSet)
             val isFrozen = configMap[model.packageName]?.isFrozenShelf == true
             val isStrict = model.packageName in strictSet
             model.copy(
@@ -176,6 +176,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
     }
+
+    /** Unfiltered full list of installed apps for Dashboard Overview & Settings stats. */
+    val allApps: StateFlow<List<AppUiModel>> = _enrichedApps
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _filteredTypeAndDisabled = combine(
         _enrichedApps, _searchQuery, userSystemFilters, disabledFilters
@@ -394,11 +398,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val resultMap = ShizukuManager.getAllAppPowerModes(pkgList)
                     _powerStatesMap.value = resultMap
                     val liveStrict = ShizukuManager.getStrictLockedPackages()
-                    val mergedStrict = _strictLockedPackages.value.filter { it in liveStrict }.toMutableSet().apply {
-                        addAll(liveStrict)
+                    if (liveStrict.isNotEmpty()) {
+                        val mergedStrict = (_strictLockedPackages.value + liveStrict)
+                        prefs.edit().putStringSet("strict_locked_packages", mergedStrict).apply()
+                        _strictLockedPackages.value = mergedStrict
                     }
-                    prefs.edit().putStringSet("strict_locked_packages", mergedStrict).apply()
-                    _strictLockedPackages.value = mergedStrict
                 } else {
                     val resultMap = mutableMapOf<String, BackgroundPowerState>()
                     for (app in currentApps) {
