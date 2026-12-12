@@ -125,6 +125,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val shellReady = MutableStateFlow(false)
     val activeBackend = MutableStateFlow(PrivilegedShell.Backend.NONE)
 
+    private val _nobgModeEnabled = MutableStateFlow(repo.isMonitorServiceEnabled())
+    val nobgModeEnabled: StateFlow<Boolean> = _nobgModeEnabled.asStateFlow()
+
+    private val _freezerShelfEnabled = MutableStateFlow(repo.isFreezerShelfEnabled())
+    val freezerShelfEnabled: StateFlow<Boolean> = _freezerShelfEnabled.asStateFlow()
+
+    fun setNobgModeEnabled(enabled: Boolean) {
+        repo.setMonitorServiceEnabled(enabled)
+        _nobgModeEnabled.value = enabled
+        if (!enabled) {
+            nobgStateFilters.value = emptySet()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
+        }
+    }
+
+    fun setFreezerShelfEnabled(enabled: Boolean) {
+        repo.setFreezerShelfEnabled(enabled)
+        _freezerShelfEnabled.value = enabled
+        if (!enabled) {
+            frozenShelfFilters.value = emptySet()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.nobg.app.service.MonitorService.syncServiceState(getApplication())
+        }
+    }
+
     private val _enrichedApps: Flow<List<AppUiModel>> = combine(
         combine(_installedApps, repo.observeApps(), _powerStatesMap) { i, c, p -> Triple(i, c, p) },
         _hiddenPackages,

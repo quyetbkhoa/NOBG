@@ -57,6 +57,8 @@ fun AppListScreen(
     val strictLockFilters by viewModel.strictLockFilters.collectAsState()
     val hiddenFilter by viewModel.hiddenFilter.collectAsState()
     val currentSort by viewModel.sortOption.collectAsState()
+    val nobgModeEnabled by viewModel.nobgModeEnabled.collectAsState()
+    val freezerShelfEnabled by viewModel.freezerShelfEnabled.collectAsState()
 
     var showFilterSheet by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
@@ -226,13 +228,15 @@ fun AppListScreen(
                     )
                 }
 
-                nobgStateFilters.forEach { opt ->
-                    InputChip(
-                        selected = true,
-                        onClick = { viewModel.nobgStateFilters.value = nobgStateFilters - opt },
-                        label = { Text(opt.label) },
-                        trailingIcon = { Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                    )
+                if (nobgModeEnabled) {
+                    nobgStateFilters.forEach { opt ->
+                        InputChip(
+                            selected = true,
+                            onClick = { viewModel.nobgStateFilters.value = nobgStateFilters - opt },
+                            label = { Text(opt.label) },
+                            trailingIcon = { Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                        )
+                    }
                 }
 
                 strictLockFilters.forEach { opt ->
@@ -266,6 +270,8 @@ fun AppListScreen(
                     itemsIndexed(apps, key = { _, app -> app.packageName }) { index, app ->
                         AppRow(
                             app = app,
+                            showNobgBadge = nobgModeEnabled,
+                            showFrozenShelfBadge = freezerShelfEnabled,
                             onOpenDialog = { selectedAppForDialog = app },
                             isFirst = index == 0,
                             isLast = index == apps.lastIndex
@@ -288,6 +294,8 @@ fun AppListScreen(
 @Composable
 private fun AppRow(
     app: AppUiModel,
+    showNobgBadge: Boolean,
+    showFrozenShelfBadge: Boolean,
     onOpenDialog: () -> Unit,
     isFirst: Boolean,
     isLast: Boolean
@@ -367,19 +375,21 @@ private fun AppRow(
                     } else {
                         PowerBadge(state = app.powerState)
                     }
-                    NobgBadge(
-                        enabled = enabled,
-                        mode = config?.mode ?: NobgMode.STANDARD,
-                        delaySeconds = config?.delaySeconds ?: 30
-                    )
-                    if (app.isFrozenShelf) {
+                    if (showNobgBadge) {
+                        NobgBadge(
+                            enabled = enabled,
+                            mode = config?.mode ?: NobgMode.STANDARD,
+                            delaySeconds = config?.delaySeconds ?: 30
+                        )
+                    }
+                    if (showFrozenShelfBadge && app.isFrozenShelf) {
                         FrozenShelfBadge()
                     }
                     if (app.isDisabled) {
                         DisabledBadge()
                     }
                 }
-                if (config != null && config.blockedCount > 0) {
+                if (showNobgBadge && config != null && config.blockedCount > 0) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         "Đã chặn ${config.blockedCount} lần",

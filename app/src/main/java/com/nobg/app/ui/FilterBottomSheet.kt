@@ -29,6 +29,8 @@ fun FilterBottomSheet(
     val strictLockFilters by viewModel.strictLockFilters.collectAsState()
     val hiddenFilter by viewModel.hiddenFilter.collectAsState()
     val activeFilterCount by viewModel.activeFilterCount.collectAsState()
+    val nobgModeEnabled by viewModel.nobgModeEnabled.collectAsState()
+    val freezerShelfEnabled by viewModel.freezerShelfEnabled.collectAsState()
     val matchedCount = viewModel.appList.collectAsState().value.size
 
     ModalBottomSheet(
@@ -135,30 +137,34 @@ fun FilterBottomSheet(
                         )
                     }
 
-                    FilterGroupCard(title = "Trạng thái NOBG") {
-                        FilterChipFlow(
-                            options = NobgStateFilterOption.entries,
-                            selectedSet = nobgStateFilters,
-                            onToggle = { opt ->
-                                val current = viewModel.nobgStateFilters.value
-                                viewModel.nobgStateFilters.value =
-                                    if (opt in current) current - opt else current + opt
-                            },
-                            getLabel = { it.label }
-                        )
+                    if (nobgModeEnabled) {
+                        FilterGroupCard(title = "Trạng thái NOBG") {
+                            FilterChipFlow(
+                                options = NobgStateFilterOption.entries,
+                                selectedSet = nobgStateFilters,
+                                onToggle = { opt ->
+                                    val current = viewModel.nobgStateFilters.value
+                                    viewModel.nobgStateFilters.value =
+                                        if (opt in current) current - opt else current + opt
+                                },
+                                getLabel = { it.label }
+                            )
+                        }
                     }
 
-                    FilterGroupCard(title = "Kệ Đóng Băng") {
-                        FilterChipFlow(
-                            options = FrozenShelfFilterOption.entries,
-                            selectedSet = frozenShelfFilters,
-                            onToggle = { opt ->
-                                val current = viewModel.frozenShelfFilters.value
-                                viewModel.frozenShelfFilters.value =
-                                    if (opt in current) current - opt else current + opt
-                            },
-                            getLabel = { it.label }
-                        )
+                    if (freezerShelfEnabled) {
+                        FilterGroupCard(title = "Kệ Đóng Băng") {
+                            FilterChipFlow(
+                                options = FrozenShelfFilterOption.entries,
+                                selectedSet = frozenShelfFilters,
+                                onToggle = { opt ->
+                                    val current = viewModel.frozenShelfFilters.value
+                                    viewModel.frozenShelfFilters.value =
+                                        if (opt in current) current - opt else current + opt
+                                },
+                                getLabel = { it.label }
+                            )
+                        }
                     }
 
                     FilterGroupCard(title = "Trạng thái vô hiệu hóa") {

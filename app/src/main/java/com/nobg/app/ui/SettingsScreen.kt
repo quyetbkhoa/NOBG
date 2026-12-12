@@ -359,48 +359,56 @@ fun SettingsScreen(
                 }
             }
 
-            // 🎨 TÙY CHỈNH GIAO DIỆN WIDGET KỆ ĐÓNG BĂNG
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        "Giao diện Widget Kệ Đóng Băng",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Tùy chỉnh chủ đề (đen/trắng), độ mờ nền, số cột, kích thước icon và bo góc avatar ứng dụng trên Widget.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            val intent = Intent(context, com.nobg.app.widget.WidgetConfigActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Mở tùy chỉnh Widget", fontWeight = FontWeight.Medium)
+            // 🎨 TÙY CHỈNH GIAO DIỆN WIDGET KỆ ĐÓNG BĂNG (chỉ hiện khi bật Kệ Đóng Băng)
+            val freezerShelfEnabled by viewModel.freezerShelfEnabled.collectAsState()
+            val nobgModeEnabled by viewModel.nobgModeEnabled.collectAsState()
+
+            if (freezerShelfEnabled) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Giao diện Widget Kệ Đóng Băng",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Tùy chỉnh chủ đề (đen/trắng), độ mờ nền, số cột, kích thước icon và bo góc avatar ứng dụng trên Widget.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                val intent = Intent(context, com.nobg.app.widget.WidgetConfigActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Mở tùy chỉnh Widget", fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }
 
-            // 🛡️ CHẾ ĐỘ NOBG (MONITOR SERVICE)
-            var monitorServiceEnabled by remember { mutableStateOf(repo.isMonitorServiceEnabled()) }
+            // 🛡️ CHẾ ĐỘ NOBG & KỆ ĐÓNG BĂNG (MONITOR SERVICE)
             val allApps by viewModel.appList.collectAsState()
-            val nobgManagedCount = remember(allApps) {
-                allApps.count { it.config?.enabled == true || it.isFrozenShelf }
+            val nobgOnlyCount = remember(allApps) {
+                allApps.count { it.config?.enabled == true }
             }
+            val shelfOnlyCount = remember(allApps) {
+                allApps.count { it.isFrozenShelf }
+            }
+            val activeMonitoredCount = (if (nobgModeEnabled) nobgOnlyCount else 0) + (if (freezerShelfEnabled) shelfOnlyCount else 0)
             val monitorStatusText = when {
-                !monitorServiceEnabled -> "Đã tắt — MonitorService không chạy nền"
-                nobgManagedCount > 0 -> "Đang chạy — giám sát $nobgManagedCount ứng dụng NOBG / Kệ Đóng Băng"
-                else -> "Đang bật — chờ có ứng dụng bật chế độ NOBG mới khởi chạy"
+                !nobgModeEnabled && !freezerShelfEnabled -> "Đã tắt — MonitorService không chạy nền"
+                activeMonitoredCount > 0 -> "Đang chạy — giám sát $activeMonitoredCount ứng dụng"
+                else -> "Đang bật — chờ có ứng dụng được chọn mới khởi chạy"
             }
 
             Card(
@@ -409,8 +417,14 @@ fun SettingsScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Text(
+                        "Tính năng giám sát nền",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -418,42 +432,65 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 "Chế độ NOBG (MonitorService)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
                             )
-                            Spacer(Modifier.height(2.dp))
                             Text(
-                                "Mặc định tắt. Nếu tắt, app không chạy MonitorService và không hiện thông báo im lặng. Khi bật và có ứng dụng dùng chế độ NOBG/Kệ Đóng Băng thì dịch vụ mới chạy.",
+                                "Mặc định tắt. Khi tắt sẽ ẩn mục NOBG trong quản lý app/bộ lọc và không chạy MonitorService.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Switch(
-                            checked = monitorServiceEnabled,
+                            checked = nobgModeEnabled,
                             onCheckedChange = { enabled ->
-                                monitorServiceEnabled = enabled
-                                repo.setMonitorServiceEnabled(enabled)
-                                scope.launch(Dispatchers.IO) {
-                                    com.nobg.app.service.MonitorService.syncServiceState(context)
-                                }
+                                viewModel.setNobgModeEnabled(enabled)
                                 Toast.makeText(
                                     context,
-                                    if (enabled) {
-                                        if (nobgManagedCount > 0) "Đã bật Chế độ NOBG (MonitorService)"
-                                        else "Đã bật Chế độ NOBG — sẽ chạy khi có app bật mode NOBG"
-                                    } else {
-                                        "Đã tắt Chế độ NOBG (MonitorService)"
-                                    },
+                                    if (enabled) "Đã bật Chế độ NOBG" else "Đã tắt Chế độ NOBG",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
                         )
                     }
+
+                    HorizontalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Kệ Đóng Băng",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Mặc định tắt. Bật để hiện Kệ Đóng Băng, tùy chỉnh Widget và tự đóng băng lại app sau khi thoát.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = freezerShelfEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.setFreezerShelfEnabled(enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "Đã bật Kệ Đóng Băng" else "Đã tắt Kệ Đóng Băng",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                    }
+
                     Text(
                         text = monitorStatusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (monitorServiceEnabled && nobgManagedCount > 0) {
+                        color = if (activeMonitoredCount > 0) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant

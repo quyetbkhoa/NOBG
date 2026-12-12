@@ -103,6 +103,8 @@ fun AppManagementDialog(
     }
     val currentDelay = config?.delaySeconds ?: 30
     val shellReady by viewModel.shellReady.collectAsState()
+    val nobgModeEnabled by viewModel.nobgModeEnabled.collectAsState()
+    val freezerShelfEnabled by viewModel.freezerShelfEnabled.collectAsState()
     val isShizukuAvailable = shellReady || (ShizukuManager.isShizukuRunning() && ShizukuManager.hasPermission())
 
     var localPowerState by remember(appModel.packageName, appModel.powerState) {
@@ -228,7 +230,9 @@ fun AppManagementDialog(
                         } else {
                             PowerBadge(localPowerState)
                         }
-                        NobgBadge(isNobgEnabled, currentNobgMode, currentDelay)
+                        if (nobgModeEnabled) {
+                            NobgBadge(isNobgEnabled, currentNobgMode, currentDelay)
+                        }
                         if (appModel.isDisabled) DisabledBadge()
                     }
 
@@ -474,45 +478,47 @@ fun AppManagementDialog(
                             }
                         }
 
-                        Column {
-                            PremiumSectionLabel("NOBG tự động")
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                ManagementToggleRow(
-                                    title = "Kiểm soát chạy nền",
-                                    subtitle = if (isNobgEnabled) "NOBG đang quản lý ứng dụng này" else "NOBG chưa can thiệp ứng dụng này",
-                                    icon = Icons.Filled.Security,
-                                    accent = PremiumAccent.Blue,
-                                    checked = isNobgEnabled,
-                                    onCheckedChange = { checked ->
-                                        viewModel.toggleNobg(appModel.packageName, checked, currentNobgMode, currentDelay)
-                                    }
-                                )
-
-                                if (isNobgEnabled) {
-                                    PremiumInsetDivider()
-                                    ManagementSelectionRow(
-                                        title = "Tiêu chuẩn",
-                                        subtitle = "Chặn hoạt động nền và thông báo không cần thiết",
+                        if (nobgModeEnabled) {
+                            Column {
+                                PremiumSectionLabel("NOBG tự động")
+                                Card(modifier = Modifier.fillMaxWidth()) {
+                                    ManagementToggleRow(
+                                        title = "Kiểm soát chạy nền",
+                                        subtitle = if (isNobgEnabled) "NOBG đang quản lý ứng dụng này" else "NOBG chưa can thiệp ứng dụng này",
                                         icon = Icons.Filled.Security,
-                                        accent = PremiumAccent.Teal,
-                                        selected = currentNobgMode == NobgMode.STANDARD,
-                                        onClick = { viewModel.changeMode(appModel.packageName, NobgMode.STANDARD) }
+                                        accent = PremiumAccent.Blue,
+                                        checked = isNobgEnabled,
+                                        onCheckedChange = { checked ->
+                                            viewModel.toggleNobg(appModel.packageName, checked, currentNobgMode, currentDelay)
+                                        }
                                     )
-                                    PremiumInsetDivider()
-                                    ManagementSelectionRow(
-                                        title = "Mạnh",
-                                        subtitle = "Chặn nền và ép dừng sau khoảng trễ",
-                                        icon = Icons.Filled.Bolt,
-                                        accent = PremiumAccent.Orange,
-                                        selected = currentNobgMode == NobgMode.AGGRESSIVE,
-                                        onClick = { viewModel.changeMode(appModel.packageName, NobgMode.AGGRESSIVE) }
-                                    )
-                                    if (currentNobgMode == NobgMode.AGGRESSIVE) {
+
+                                    if (isNobgEnabled) {
                                         PremiumInsetDivider()
-                                        AggressiveDelayRow(
-                                            initialDelay = currentDelay,
-                                            onDelayChanged = { viewModel.changeDelay(appModel.packageName, it) }
+                                        ManagementSelectionRow(
+                                            title = "Tiêu chuẩn",
+                                            subtitle = "Chặn hoạt động nền và thông báo không cần thiết",
+                                            icon = Icons.Filled.Security,
+                                            accent = PremiumAccent.Teal,
+                                            selected = currentNobgMode == NobgMode.STANDARD,
+                                            onClick = { viewModel.changeMode(appModel.packageName, NobgMode.STANDARD) }
                                         )
+                                        PremiumInsetDivider()
+                                        ManagementSelectionRow(
+                                            title = "Mạnh",
+                                            subtitle = "Chặn nền và ép dừng sau khoảng trễ",
+                                            icon = Icons.Filled.Bolt,
+                                            accent = PremiumAccent.Orange,
+                                            selected = currentNobgMode == NobgMode.AGGRESSIVE,
+                                            onClick = { viewModel.changeMode(appModel.packageName, NobgMode.AGGRESSIVE) }
+                                        )
+                                        if (currentNobgMode == NobgMode.AGGRESSIVE) {
+                                            PremiumInsetDivider()
+                                            AggressiveDelayRow(
+                                                initialDelay = currentDelay,
+                                                onDelayChanged = { viewModel.changeDelay(appModel.packageName, it) }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -522,7 +528,7 @@ fun AppManagementDialog(
                     Column {
                         PremiumSectionLabel("Thao tác")
                         Card(modifier = Modifier.fillMaxWidth()) {
-                            if (isShizukuAvailable) {
+                            if (isShizukuAvailable && freezerShelfEnabled) {
                                 ManagementToggleRow(
                                     title = "Kệ Đóng Băng",
                                     subtitle = "Tự vô hiệu hóa hoàn toàn sau khi thoát (không thể chạy nếu không mở)",
@@ -579,7 +585,7 @@ fun AppManagementDialog(
                                 accent = PremiumAccent.Green,
                                 onClick = { viewModel.openSystemBatterySettings(context, appModel.packageName) }
                             )
-                            if (appModel.config != null) {
+                            if (nobgModeEnabled && appModel.config != null) {
                                 PremiumInsetDivider()
                                 PremiumNavigationRow(
                                     title = "Đặt lại cấu hình",

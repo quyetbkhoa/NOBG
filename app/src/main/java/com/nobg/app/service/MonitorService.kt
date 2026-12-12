@@ -56,8 +56,9 @@ class MonitorService : Service() {
 
         suspend fun shouldRun(context: Context): Boolean {
             val repo = NobgRepository(context.applicationContext)
-            if (!repo.isMonitorServiceEnabled()) return false
-            return repo.getEnabledApps().isNotEmpty() || repo.getFrozenShelfApps().isNotEmpty()
+            val needNobg = repo.isMonitorServiceEnabled() && repo.getEnabledApps().isNotEmpty()
+            val needShelf = repo.isFreezerShelfEnabled() && repo.getFrozenShelfApps().isNotEmpty()
+            return needNobg || needShelf
         }
 
         suspend fun syncServiceState(context: Context) {
@@ -102,7 +103,7 @@ class MonitorService : Service() {
         registerReceiver(batteryReceiver, filter)
 
         startForeground(NOTIF_ID, buildNotification())
-        if (!repo.isMonitorServiceEnabled()) {
+        if (!repo.isMonitorServiceEnabled() && !repo.isFreezerShelfEnabled()) {
             stopSelf()
             return
         }
@@ -110,7 +111,7 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!repo.isMonitorServiceEnabled()) {
+        if (!repo.isMonitorServiceEnabled() && !repo.isFreezerShelfEnabled()) {
             stopSelf()
             return START_NOT_STICKY
         }

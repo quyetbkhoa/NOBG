@@ -71,31 +71,34 @@ fun DashboardScreen(
 ) {
     val apps by viewModel.appList.collectAsState()
     val shellReady by viewModel.shellReady.collectAsState()
+    val nobgModeEnabled by viewModel.nobgModeEnabled.collectAsState()
+    val freezerShelfEnabled by viewModel.freezerShelfEnabled.collectAsState()
     val context = LocalContext.current
     val batteryPct = remember(context) { getBatteryPercent(context) }
 
     val nobgCount = apps.count { it.config?.enabled == true }
     val shelfCount = apps.count { it.isFrozenShelf }
+    val strictLockedCount = apps.count { it.isStrictLocked }
     val disabledCount = apps.count { it.isDisabled }
     val topBlocked = apps.filter { (it.config?.blockedCount ?: 0) > 0 }
         .maxByOrNull { it.config?.blockedCount ?: 0 }
 
-    val suggestions = remember(nobgCount, shelfCount, disabledCount, topBlocked, batteryPct, shellReady) {
+    val suggestions = remember(nobgCount, shelfCount, strictLockedCount, disabledCount, topBlocked, batteryPct, shellReady, nobgModeEnabled, freezerShelfEnabled) {
         buildList {
-            if (!shellReady) add("Chưa kết nối Shizuku/ADB. Mở Cài đặt để bật đầy đủ chức năng Kệ Đóng Băng, Danh sách hệ thống và khóa chạy nền.")
-            if (nobgCount == 0 && shellReady) add("Chưa có ứng dụng nào được NOBG quản lý.")
-            else if (nobgCount > 0) add("$nobgCount ứng dụng đang được kiểm soát hoạt động nền.")
-            if (shelfCount > 0 && shellReady) add("$shelfCount ứng dụng đang ở Kệ Đóng Băng.")
-            topBlocked?.let { add("${it.label} đã được chặn chạy nền ${it.config?.blockedCount} lần.") }
-            if (batteryPct != null && batteryPct <= 20) add("Pin còn $batteryPct%. Hãy đóng băng các ứng dụng ít dùng.")
+            if (!shellReady) add("Chưa kết nối Shizuku/ADB. Mở Cài đặt để bật đầy đủ chức năng khóa chạy nền và Danh sách hệ thống.")
+            if (strictLockedCount > 0 && shellReady) add("$strictLockedCount ứng dụng đang được hạn chế tối đa.")
+            if (nobgModeEnabled && nobgCount > 0) add("$nobgCount ứng dụng đang được chế độ NOBG giám sát nền.")
+            if (freezerShelfEnabled && shelfCount > 0 && shellReady) add("$shelfCount ứng dụng đang ở Kệ Đóng Băng.")
+            if (nobgModeEnabled) topBlocked?.let { add("${it.label} đã được chặn chạy nền ${it.config?.blockedCount} lần.") }
+            if (batteryPct != null && batteryPct <= 20) add("Pin còn $batteryPct%. Hãy hạn chế tối đa các ứng dụng ít dùng.")
             if (isEmpty()) add("Hệ thống đang ổn định và không cần xử lý thêm.")
         }
     }
 
-    val features = remember(shellReady) {
+    val features = remember(shellReady, freezerShelfEnabled) {
         buildList {
             add(FeatureEntry("Quản lý ứng dụng", if (shellReady) "Kiểm soát chạy nền, Wake Lock & Auto-Wake" else "Xem ứng dụng & cài đặt hệ thống", Icons.Filled.PhoneAndroid, onOpenAppList, PremiumAccent.Blue))
-            if (shellReady) {
+            if (shellReady && freezerShelfEnabled) {
                 add(FeatureEntry("Kệ Đóng Băng", "Đóng băng và mở lại nhanh", Icons.Filled.AcUnit, onOpenFreezerShelf, PremiumAccent.Teal))
             }
             add(FeatureEntry("Đếm giờ thông minh", "Nhắc giờ định kỳ bằng giọng nói", Icons.Filled.Timer, onOpenSmartTimer, PremiumAccent.Orange))
@@ -148,9 +151,12 @@ fun DashboardScreen(
                     )
                     OverviewCard(
                         batteryPct = batteryPct,
+                        strictLockedCount = strictLockedCount,
                         nobgCount = nobgCount,
                         shelfCount = shelfCount,
                         disabledCount = disabledCount,
+                        showNobgStat = nobgModeEnabled,
+                        showShelfStat = freezerShelfEnabled,
                         suggestions = suggestions
                     )
                 }
@@ -174,9 +180,12 @@ fun DashboardScreen(
 @Composable
 private fun OverviewCard(
     batteryPct: Int?,
+    strictLockedCount: Int,
     nobgCount: Int,
     shelfCount: Int,
     disabledCount: Int,
+    showNobgStat: Boolean,
+    showShelfStat: Boolean,
     suggestions: List<String>
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -194,8 +203,13 @@ private fun OverviewCard(
             }
             Spacer(Modifier.height(14.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SummaryStat(nobgCount.toString(), "Quản lý", Modifier.weight(1f))
-                SummaryStat(shelfCount.toString(), "Đóng băng", Modifier.weight(1f))
+                SummaryStat(strictLockedCount.toString(), "Hạn chế tối đa", Modifier.weight(1f))
+                if (showNobgStat) {
+                    SummaryStat(nobgCount.toString(), "NOBG", Modifier.weight(1f))
+                }
+                if (showShelfStat) {
+                    SummaryStat(shelfCount.toString(), "Đóng băng", Modifier.weight(1f))
+                }
                 SummaryStat(disabledCount.toString(), "Vô hiệu hóa", Modifier.weight(1f))
             }
             HorizontalDivider(
