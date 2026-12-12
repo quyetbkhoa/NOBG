@@ -600,7 +600,7 @@ fun SettingsScreen(
                         description = "Giữ cho dịch vụ NOBG không bị Android tự động tắt.",
                         isGranted = isBatteryOptOk,
                         buttonLabel = "Tắt tối ưu pin",
-                        showDivider = true,
+                        showDivider = false,
                         onAction = {
                             try {
                                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -617,19 +617,6 @@ fun SettingsScreen(
                                 } catch (_: Exception) {}
                             }
                             refreshAllPermissionStatus()
-                        }
-                    )
-
-                    // 5. Read Installed Apps (ColorOS / MIUI / OriginOS OEM permission)
-                    val detectedAppsCount = viewModel.appList.collectAsState().value.size
-                    PermissionStatusCard(
-                        title = "5. Quyền đọc danh sách ứng dụng",
-                        description = "Hiện đọc được $detectedAppsCount ứng dụng. Trên ColorOS/MIUI/OriginOS, hãy vào Quyền → Danh sách ứng dụng đã cài → Cho phép để quản lý đầy đủ.",
-                        isGranted = false,
-                        buttonLabel = "Mở quyền ứng dụng",
-                        showDivider = false,
-                        onAction = {
-                            viewModel.openAppInfoSettings(context, context.packageName)
                         }
                     )
                 }

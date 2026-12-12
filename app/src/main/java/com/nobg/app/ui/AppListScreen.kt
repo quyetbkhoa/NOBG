@@ -18,10 +18,8 @@ import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -47,7 +45,6 @@ fun AppListScreen(
     viewModel: MainViewModel,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
     val apps by viewModel.appList.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -57,6 +54,7 @@ fun AppListScreen(
     val disabledFilters by viewModel.disabledFilters.collectAsState()
     val powerStateFilters by viewModel.powerStateFilters.collectAsState()
     val nobgStateFilters by viewModel.nobgStateFilters.collectAsState()
+    val strictLockFilters by viewModel.strictLockFilters.collectAsState()
     val hiddenFilter by viewModel.hiddenFilter.collectAsState()
     val currentSort by viewModel.sortOption.collectAsState()
 
@@ -108,15 +106,6 @@ fun AppListScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = { viewModel.openAppInfoSettings(context, context.packageName) }
-                    ) {
-                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Quyền đọc app", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             )
@@ -246,6 +235,15 @@ fun AppListScreen(
                     )
                 }
 
+                strictLockFilters.forEach { opt ->
+                    InputChip(
+                        selected = true,
+                        onClick = { viewModel.strictLockFilters.value = strictLockFilters - opt },
+                        label = { Text(opt.label) },
+                        trailingIcon = { Icon(Icons.Filled.Clear, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                    )
+                }
+
                 if (hiddenFilter != HiddenFilterOption.EXCLUDE_HIDDEN) {
                     InputChip(
                         selected = true,
@@ -364,7 +362,11 @@ private fun AppRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    PowerBadge(state = app.powerState)
+                    if (app.isStrictLocked) {
+                        StrictLockedBadge()
+                    } else {
+                        PowerBadge(state = app.powerState)
+                    }
                     NobgBadge(
                         enabled = enabled,
                         mode = config?.mode ?: NobgMode.STANDARD,

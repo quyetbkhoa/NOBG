@@ -25,6 +25,7 @@ object AppOps {
     const val WAKE_LOCK = "WAKE_LOCK"
     const val SCHEDULE_EXACT_ALARM = "SCHEDULE_EXACT_ALARM"
     const val USE_EXACT_ALARM = "USE_EXACT_ALARM"
+    const val GET_INSTALLED_APPS = "GET_INSTALLED_APPS"
     val ALL = listOf(RUN_IN_BACKGROUND, RUN_ANY_IN_BACKGROUND, POST_NOTIFICATION, START_FOREGROUND)
 }
 
@@ -33,7 +34,8 @@ data class AppBackgroundControlState(
     val blockWakeLock: Boolean = false,
     val blockAutoWake: Boolean = false,
     val isHibernated: Boolean = false,
-    val isStandbyRestricted: Boolean = false
+    val isStandbyRestricted: Boolean = false,
+    val allowReadInstalledApps: Boolean = true
 ) {
     val isStrictLocked: Boolean
         get() = blockRunInBg && blockWakeLock && blockAutoWake && isStandbyRestricted
@@ -434,7 +436,8 @@ object ShizukuManager {
             append("echo FGS:\$(appops get $packageName ${AppOps.START_FOREGROUND} 2>/dev/null); ")
             append("echo ALM:\$(appops get $packageName ${AppOps.SCHEDULE_EXACT_ALARM} 2>/dev/null); ")
             append("echo HIB:\$(cmd app_hibernation get-state $packageName 2>/dev/null); ")
-            append("echo BKT:\$(am get-standby-bucket $packageName 2>/dev/null)")
+            append("echo BKT:\$(am get-standby-bucket $packageName 2>/dev/null); ")
+            append("echo RAPP:\$(appops get $packageName ${AppOps.GET_INSTALLED_APPS} 2>/dev/null)")
         }
         val out = exec(cmd)
         var bg1 = ""
@@ -444,6 +447,7 @@ object ShizukuManager {
         var alm = ""
         var hib = ""
         var bkt = ""
+        var rapp = ""
         out.lineSequence().forEach { line ->
             when {
                 line.startsWith("BG1:") -> bg1 = line.removePrefix("BG1:")
@@ -453,6 +457,7 @@ object ShizukuManager {
                 line.startsWith("ALM:") -> alm = line.removePrefix("ALM:")
                 line.startsWith("HIB:") -> hib = line.removePrefix("HIB:").trim()
                 line.startsWith("BKT:") -> bkt = line.removePrefix("BKT:").trim()
+                line.startsWith("RAPP:") -> rapp = line.removePrefix("RAPP:")
             }
         }
         fun isBlocked(raw: String): Boolean =
@@ -463,8 +468,34 @@ object ShizukuManager {
             blockWakeLock = isBlocked(wl),
             blockAutoWake = isBlocked(fgs) || isBlocked(alm),
             isHibernated = hib.equals("true", ignoreCase = true),
-            isStandbyRestricted = bkt == "45" || bkt.contains("RESTRICTED", ignoreCase = true)
+            isStandbyRestricted = bkt == "45" || bkt.contains("RESTRICTED", ignoreCase = true),
+            allowReadInstalledApps = !isBlocked(rapp)
         )
+    }
+
+    suspend fun setAllowReadInstalledApps(packageName: String, allow: Boolean) {
+        if (!ensurePrivilegedBackend()) return
+        val opMode = if (allow) "allow" else "ignore"
+        val pmAction = if (allow) "grant" else "revoke"
+        exec(
+            "appops set $packageName ${AppOps.GET_INSTALLED_APPS} $opMode 2>/dev/null; " +
+                "pm $pmAction $packageName com.android.permission.GET_INSTALLED_APPS 2>/dev/null"
+        )
+    }
+
+    suspend fun getStrictLockedPackages(): Set<String> {
+        if (!ensurePrivilegedBackend()) return emptySet()
+        val bgOut = exec("appops query-op ${AppOps.RUN_IN_BACKGROUND} ignore 2>/dev/null")
+        val wlOut = exec("appops query-op ${AppOps.WAKE_LOCK} ignore 2>/dev/null")
+        val fgsOut = exec("appops query-op ${AppOps.START_FOREGROUND} ignore 2>/dev/null")
+        fun parsePkgs(raw: String): Set<String> = raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it.contains('.') && !it.startsWith("Error") }
+            .toSet()
+        val bgSet = parsePkgs(bgOut)
+        val wlSet = parsePkgs(wlOut)
+        val fgsSet = parsePkgs(fgsOut)
+        return bgSet.intersect(wlSet).intersect(fgsSet)
     }
 
     suspend fun setBlockRunInBackground(packageName: String, block: Boolean) {

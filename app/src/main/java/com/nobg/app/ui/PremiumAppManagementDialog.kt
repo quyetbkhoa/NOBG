@@ -223,7 +223,11 @@ fun AppManagementDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        PowerBadge(localPowerState)
+                        if (bgControlState.isStrictLocked || appModel.isStrictLocked) {
+                            StrictLockedBadge()
+                        } else {
+                            PowerBadge(localPowerState)
+                        }
                         NobgBadge(isNobgEnabled, currentNobgMode, currentDelay)
                         if (appModel.isDisabled) DisabledBadge()
                     }
@@ -321,6 +325,7 @@ fun AppManagementDialog(
                                             withContext(Dispatchers.Main) {
                                                 bgControlState = updated
                                                 localPowerState = if (lock) BackgroundPowerState.RESTRICTED else BackgroundPowerState.OPTIMIZED
+                                                viewModel.updateStrictLockedState(appModel.packageName, updated.isStrictLocked || lock)
                                                 Toast.makeText(
                                                     context,
                                                     if (lock) "Đã khóa chạy nền tối đa cho ${appModel.label}" else "Đã mở khóa chạy nền cho ${appModel.label}",
@@ -392,6 +397,33 @@ fun AppManagementDialog(
                                             ShizukuManager.setAppHibernation(appModel.packageName, hibernate)
                                             val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
                                             withContext(Dispatchers.Main) { bgControlState = updated }
+                                        }
+                                    }
+                                )
+                                PremiumInsetDivider()
+                                ManagementToggleRow(
+                                    title = "Quyền đọc danh sách ứng dụng",
+                                    subtitle = if (bgControlState.allowReadInstalledApps) {
+                                        "Đang cho phép app này đọc danh sách ứng dụng đã cài trên máy"
+                                    } else {
+                                        "Đã chặn app này đọc danh sách ứng dụng đã cài trên máy"
+                                    },
+                                    icon = Icons.Filled.VisibilityOff,
+                                    accent = PremiumAccent.Blue,
+                                    checked = bgControlState.allowReadInstalledApps,
+                                    onCheckedChange = { allow ->
+                                        bgControlState = bgControlState.copy(allowReadInstalledApps = allow)
+                                        scope.launch(Dispatchers.IO) {
+                                            ShizukuManager.setAllowReadInstalledApps(appModel.packageName, allow)
+                                            val updated = ShizukuManager.getAppBackgroundControlState(appModel.packageName)
+                                            withContext(Dispatchers.Main) {
+                                                bgControlState = updated
+                                                Toast.makeText(
+                                                    context,
+                                                    if (allow) "Đã cho phép ${appModel.label} đọc danh sách ứng dụng" else "Đã chặn ${appModel.label} đọc danh sách ứng dụng",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                     }
                                 )
@@ -699,6 +731,22 @@ private fun AggressiveDelayRow(initialDelay: Int, onDelayChanged: (Int) -> Unit)
             onValueChangeFinished = { onDelayChanged(delay.toInt()) },
             valueRange = 10f..1200f,
             modifier = Modifier.padding(start = 36.dp)
+        )
+    }
+}
+
+@Composable
+fun StrictLockedBadge() {
+    Surface(
+        color = Color(0xFFB71C1C),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Text(
+            "Hạn chế tối đa",
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold
         )
     }
 }

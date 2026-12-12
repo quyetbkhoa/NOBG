@@ -34,6 +34,7 @@ data class AppUiModel(
     val isHidden: Boolean = false,
     val isDisabled: Boolean = false,
     val isFrozenShelf: Boolean = false,
+    val isStrictLocked: Boolean = false,
     val installTimeMs: Long = 0L,
     val appSizeBytes: Long = 0L
 )
@@ -62,6 +63,11 @@ enum class NobgStateFilterOption(val label: String) {
 enum class FrozenShelfFilterOption(val label: String) {
     FROZEN_SHELF_ONLY("🧊 Chỉ Kệ Đóng Bằng"),
     NOT_FROZEN_SHELF("Chỉ Chưa thêm Kệ")
+}
+
+enum class StrictLockFilterOption(val label: String) {
+    STRICT_LOCKED_ONLY("Hạn chế tối đa"),
+    NOT_STRICT_LOCKED("Chưa hạn chế tối đa")
 }
 
 enum class AppSortOption(val label: String) {
@@ -94,6 +100,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val powerStateFilters = MutableStateFlow<Set<PowerStateFilterOption>>(emptySet())
     val nobgStateFilters = MutableStateFlow<Set<NobgStateFilterOption>>(emptySet())
     val frozenShelfFilters = MutableStateFlow<Set<FrozenShelfFilterOption>>(emptySet())
+    val strictLockFilters = MutableStateFlow<Set<StrictLockFilterOption>>(emptySet())
     val hiddenFilter = MutableStateFlow(HiddenFilterOption.EXCLUDE_HIDDEN)
     val sortOption = MutableStateFlow(AppSortOption.NAME_ASC)
 
@@ -108,6 +115,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _disabledPackages = MutableStateFlow<Set<String>>(emptySet())
     val disabledPackages: StateFlow<Set<String>> = _disabledPackages
 
+    private val _strictLockedPackages = MutableStateFlow<Set<String>>(loadStrictLockedPackages())
+    val strictLockedPackages: StateFlow<Set<String>> = _strictLockedPackages
+
     private val _installedApps = MutableStateFlow<List<AppUiModel>>(emptyList())
     private val _powerStatesMap = MutableStateFlow<Map<String, BackgroundPowerState>>(emptyMap())
 
@@ -116,20 +126,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val activeBackend = MutableStateFlow(PrivilegedShell.Backend.NONE)
 
     private val _enrichedApps: Flow<List<AppUiModel>> = combine(
-        _installedApps, repo.observeApps(), _powerStatesMap, _hiddenPackages, _disabledPackages
-    ) { installed, configs, powerStates, hiddenSet, disabledSet ->
+        combine(_installedApps, repo.observeApps(), _powerStatesMap) { i, c, p -> Triple(i, c, p) },
+        _hiddenPackages,
+        _disabledPackages,
+        _strictLockedPackages
+    ) { (installed, configs, powerStates), hiddenSet, disabledSet, strictSet ->
         val configMap = configs.associateBy { it.packageName }
         installed.map { model ->
             val pState = powerStates[model.packageName] ?: BackgroundPowerState.OPTIMIZED
             val isHidden = model.packageName in hiddenSet
             val isDisabled = model.packageName in disabledSet
             val isFrozen = configMap[model.packageName]?.isFrozenShelf == true
+            val isStrict = model.packageName in strictSet
             model.copy(
                 config = configMap[model.packageName],
                 powerState = pState,
                 isHidden = isHidden,
                 isDisabled = isDisabled,
-                isFrozenShelf = isFrozen
+                isFrozenShelf = isFrozen,
+                isStrictLocked = isStrict
             )
         }
     }
@@ -157,9 +172,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val appList: StateFlow<List<AppUiModel>> = combine(
-        _filteredTypeAndDisabled, powerStateFilters, nobgStateFilters, frozenShelfFilters, sortOption
-    ) { apps, powerF, nobgF, shelfF, sortOpt ->
-        val hiddenF = hiddenFilter.value
+        combine(_filteredTypeAndDisabled, powerStateFilters, nobgStateFilters) { a, p, n -> Triple(a, p, n) },
+        frozenShelfFilters,
+        strictLockFilters,
+        hiddenFilter,
+        sortOption
+    ) { (apps, powerF, nobgF), shelfF, strictF, hiddenF, sortOpt ->
         apps
             .filter { model ->
                 val matchesHidden = when (hiddenF) {
@@ -184,7 +202,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     (FrozenShelfFilterOption.NOT_FROZEN_SHELF in shelfF && !model.isFrozenShelf)
                 }
 
-                matchesHidden && matchesPower && matchesNobg && matchesShelf
+                val matchesStrict = if (strictF.isEmpty()) true else {
+                    (StrictLockFilterOption.STRICT_LOCKED_ONLY in strictF && model.isStrictLocked) ||
+                    (StrictLockFilterOption.NOT_STRICT_LOCKED in strictF && !model.isStrictLocked)
+                }
+
+                matchesHidden && matchesPower && matchesNobg && matchesShelf && matchesStrict
             }
             .sortedWith { a, b ->
                 when (sortOpt) {
@@ -198,10 +221,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeFilterCount: StateFlow<Int> = combine(
-        userSystemFilters, disabledFilters, powerStateFilters, nobgStateFilters, frozenShelfFilters
-    ) { typeF, disabledF, powerF, nobgF, shelfF ->
-        var count = typeF.size + disabledF.size + powerF.size + nobgF.size + shelfF.size
-        if (hiddenFilter.value != HiddenFilterOption.EXCLUDE_HIDDEN) count++
+        combine(userSystemFilters, disabledFilters, powerStateFilters) { u, d, p -> u.size + d.size + p.size },
+        nobgStateFilters,
+        frozenShelfFilters,
+        strictLockFilters,
+        hiddenFilter
+    ) { baseCount, nobgF, shelfF, strictF, hiddenF ->
+        var count = baseCount + nobgF.size + shelfF.size + strictF.size
+        if (hiddenF != HiddenFilterOption.EXCLUDE_HIDDEN) count++
         count
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
@@ -211,6 +238,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun loadHiddenPackages(): Set<String> {
         return prefs.getStringSet("hidden_packages", emptySet()) ?: emptySet()
+    }
+
+    private fun loadStrictLockedPackages(): Set<String> {
+        return prefs.getStringSet("strict_locked_packages", emptySet()) ?: emptySet()
+    }
+
+    fun updateStrictLockedState(packageName: String, locked: Boolean) {
+        val current = _strictLockedPackages.value.toMutableSet()
+        if (locked) current.add(packageName) else current.remove(packageName)
+        prefs.edit().putStringSet("strict_locked_packages", current).apply()
+        _strictLockedPackages.value = current
     }
 
     fun toggleHideApp(packageName: String, hide: Boolean) {
@@ -312,6 +350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         powerStateFilters.value = emptySet()
         nobgStateFilters.value = emptySet()
         frozenShelfFilters.value = emptySet()
+        strictLockFilters.value = emptySet()
         hiddenFilter.value = HiddenFilterOption.EXCLUDE_HIDDEN
         setSearchQuery("")
     }
@@ -326,6 +365,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (isShizukuAvailable) {
                     val resultMap = ShizukuManager.getAllAppPowerModes(pkgList)
                     _powerStatesMap.value = resultMap
+                    val liveStrict = ShizukuManager.getStrictLockedPackages()
+                    val mergedStrict = _strictLockedPackages.value.filter { it in liveStrict }.toMutableSet().apply {
+                        addAll(liveStrict)
+                    }
+                    prefs.edit().putStringSet("strict_locked_packages", mergedStrict).apply()
+                    _strictLockedPackages.value = mergedStrict
                 } else {
                     val resultMap = mutableMapOf<String, BackgroundPowerState>()
                     for (app in currentApps) {
