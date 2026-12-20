@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -80,6 +82,7 @@ import com.nobg.app.data.BackgroundPowerState
 import com.nobg.app.data.NobgMode
 import com.nobg.app.shizuku.AppBatteryDetail
 import com.nobg.app.shizuku.BatteryDumpsysParser
+import com.nobg.app.shizuku.ReadInstalledAppsMode
 import com.nobg.app.shizuku.ShizukuManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -359,18 +362,43 @@ fun AppManagementDialog(
                                 PremiumInsetDivider()
                                 ManagementToggleRow(
                                     title = "Quyền đọc danh sách ứng dụng",
-                                    subtitle = if (bgControlState.allowReadInstalledApps) {
-                                        "Đang cho phép app này đọc danh sách ứng dụng đã cài trên máy"
-                                    } else {
-                                        "Đã chặn app này đọc danh sách ứng dụng đã cài trên máy"
+                                    subtitle = when {
+                                        !bgControlState.readInstalledAppsSupported ->
+                                            "ROM không hỗ trợ AppOp GET_INSTALLED_APPS (QUERY_ALL_PACKAGES là quyền cài đặt, không thu hồi được nếu không Root)"
+                                        bgControlState.allowReadInstalledApps ->
+                                            "Đang cho phép đọc danh sách ứng dụng đã cài trên máy"
+                                        !bgControlState.readInstalledAppsUidSynced ->
+                                            "Mới chặn mức Package (chưa đồng bộ UID) — chạm chế độ bên dưới để áp dụng cả UID + Package"
+                                        bgControlState.readInstalledAppsMode == ReadInstalledAppsMode.IGNORE ->
+                                            "Đang chặn an toàn (ignore · UID + Package) — trả về danh sách rỗng, tránh crash"
+                                        else ->
+                                            "Đang chặn nghiêm ngặt (deny · UID + Package) — từ chối trực tiếp, có thể gây lỗi app"
                                     },
                                     icon = Icons.Filled.VisibilityOff,
-                                    accent = PremiumAccent.Blue,
+                                    accent = if (bgControlState.allowReadInstalledApps) PremiumAccent.Blue
+                                    else if (!bgControlState.readInstalledAppsUidSynced) PremiumAccent.Orange
+                                    else if (bgControlState.readInstalledAppsMode == ReadInstalledAppsMode.DENY) PremiumAccent.Pink
+                                    else PremiumAccent.Teal,
                                     checked = bgControlState.allowReadInstalledApps,
                                     onCheckedChange = { allow ->
                                         viewModel.setAllowReadInstalledApps(appModel.packageName, appModel.label, allow)
                                     }
                                 )
+                                if (!bgControlState.allowReadInstalledApps && bgControlState.readInstalledAppsSupported) {
+                                    ReadInstalledAppsBlockControls(
+                                        mode = bgControlState.readInstalledAppsMode,
+                                        uidSynced = bgControlState.readInstalledAppsUidSynced,
+                                        usageStatsAllowed = bgControlState.usageStatsAllowed,
+                                        onSelectMode = { selectedMode ->
+                                            viewModel.setReadInstalledAppsMode(
+                                                packageName = appModel.packageName,
+                                                label = appModel.label,
+                                                mode = selectedMode,
+                                                forceStopOnBlock = true
+                                            )
+                                        }
+                                    )
+                                }
                                 PremiumInsetDivider()
                                 PremiumNavigationRow(
                                     title = "Ép dừng ngay (Force Stop)",
@@ -640,6 +668,103 @@ private fun ManagementToggleRow(
         }
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun ReadInstalledAppsBlockControls(
+    mode: ReadInstalledAppsMode,
+    uidSynced: Boolean,
+    usageStatsAllowed: Boolean,
+    onSelectMode: (ReadInstalledAppsMode) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 52.dp, end = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val ignoreSelected = mode == ReadInstalledAppsMode.IGNORE && uidSynced
+            val denySelected = mode == ReadInstalledAppsMode.DENY && uidSynced
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSelectMode(ReadInstalledAppsMode.IGNORE) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (ignoreSelected) PremiumAccent.Teal.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (ignoreSelected) PremiumAccent.Teal else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "ignore (An toàn)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (ignoreSelected) PremiumAccent.Teal else MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Trả về rỗng, tránh crash",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onSelectMode(ReadInstalledAppsMode.DENY) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (denySelected) PremiumAccent.Pink.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (denySelected) PremiumAccent.Pink else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "deny (Nghiêm ngặt)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (denySelected) PremiumAccent.Pink else MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Từ chối hẳn, dễ crash app",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        if (!uidSynced) {
+            Text(
+                text = "Phát hiện mới chặn mức Package (thiếu mức UID). Chạm một chế độ ở trên để áp dụng cả UID + Package, ghi lưu write-settings và ép dừng app.",
+                style = MaterialTheme.typography.labelSmall,
+                color = PremiumAccent.Orange
+            )
+        }
+
+        val uidStatus = if (uidSynced) "UID + Package: Đã đồng bộ" else "UID + Package: Thiếu UID"
+        val usageStatus = if (usageStatsAllowed) "Usage Stats: Đang mở" else "Usage Stats: Chặn mặc định (default)"
+        Text(
+            text = "$uidStatus · $usageStatus\nTự lưu bằng write-settings & ép dừng app khi chặn. QUERY_ALL_PACKAGES là quyền cài đặt (normal) không thu hồi được nếu không Root; hiệu lực AppOp phụ thuộc ROM (ColorOS quốc tế có thể không chặn triệt để).",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

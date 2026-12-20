@@ -383,18 +383,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setAllowReadInstalledApps(packageName: String, label: String, allow: Boolean) {
+    fun setReadInstalledAppsMode(
+        packageName: String,
+        label: String,
+        mode: com.nobg.app.shizuku.ReadInstalledAppsMode,
+        forceStopOnBlock: Boolean = true
+    ) {
         val prev = _bgControlStates.value[packageName] ?: com.nobg.app.shizuku.AppBackgroundControlState()
-        _bgControlStates.value = _bgControlStates.value + (packageName to prev.copy(allowReadInstalledApps = allow))
-        viewModelScope.launch(Dispatchers.IO) {
-            ShizukuManager.setAllowReadInstalledApps(packageName, allow)
-            val updated = ShizukuManager.getAppBackgroundControlState(packageName)
-            _bgControlStates.value = _bgControlStates.value + (packageName to updated)
-            _toastEvent.emit(
-                if (allow) "Đã cho phép $label đọc danh sách ứng dụng"
-                else "Đã chặn $label đọc danh sách ứng dụng"
+        val isAllow = mode == com.nobg.app.shizuku.ReadInstalledAppsMode.ALLOW
+        _bgControlStates.value = _bgControlStates.value + (
+            packageName to prev.copy(
+                readInstalledAppsMode = mode,
+                readInstalledAppsUidSynced = true,
+                usageStatsAllowed = if (isAllow) prev.usageStatsAllowed else false
             )
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                ShizukuManager.setReadInstalledAppsMode(packageName, mode, forceStopOnBlock)
+                val updated = ShizukuManager.getAppBackgroundControlState(packageName)
+                _bgControlStates.value = _bgControlStates.value + (packageName to updated)
+                val willForceStop = forceStopOnBlock && packageName != "com.nobg.app"
+                val msg = when {
+                    !updated.readInstalledAppsSupported ->
+                        "ROM không hỗ trợ AppOp GET_INSTALLED_APPS (chỉ chặn được nếu có quyền OEM)"
+                    isAllow ->
+                        "Đã cho phép $label đọc danh sách ứng dụng"
+                    mode == com.nobg.app.shizuku.ReadInstalledAppsMode.IGNORE ->
+                        if (willForceStop) "Đã chặn $label (ignore · UID + Package) & ép dừng"
+                        else "Đã chặn $label (ignore · UID + Package)"
+                    else ->
+                        if (willForceStop) "Đã chặn nghiêm ngặt $label (deny · UID + Package) & ép dừng"
+                        else "Đã chặn nghiêm ngặt $label (deny · UID + Package)"
+                }
+                _toastEvent.emit(msg)
+            } catch (e: Exception) {
+                android.util.Log.e("MainVM", "Error setting read installed apps mode for $packageName", e)
+                _toastEvent.emit("Lỗi cập nhật quyền đọc danh sách app: ${e.message ?: "lỗi hệ thống"}")
+            }
         }
+    }
+
+    fun setAllowReadInstalledApps(packageName: String, label: String, allow: Boolean) {
+        setReadInstalledAppsMode(
+            packageName = packageName,
+            label = label,
+            mode = if (allow) com.nobg.app.shizuku.ReadInstalledAppsMode.ALLOW
+            else com.nobg.app.shizuku.ReadInstalledAppsMode.IGNORE,
+            forceStopOnBlock = !allow
+        )
     }
 
     fun forceStopApp(packageName: String, label: String) {

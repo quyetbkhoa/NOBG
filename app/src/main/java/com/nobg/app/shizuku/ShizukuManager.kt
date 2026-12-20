@@ -26,7 +26,14 @@ object AppOps {
     const val SCHEDULE_EXACT_ALARM = "SCHEDULE_EXACT_ALARM"
     const val USE_EXACT_ALARM = "USE_EXACT_ALARM"
     const val GET_INSTALLED_APPS = "GET_INSTALLED_APPS"
+    const val GET_USAGE_STATS = "GET_USAGE_STATS"
     val ALL = listOf(RUN_IN_BACKGROUND, RUN_ANY_IN_BACKGROUND, POST_NOTIFICATION, START_FOREGROUND)
+}
+
+enum class ReadInstalledAppsMode(val opMode: String, val label: String) {
+    ALLOW("allow", "Cho phép"),
+    IGNORE("ignore", "Chặn an toàn (ignore)"),
+    DENY("deny", "Chặn nghiêm ngặt (deny)")
 }
 
 data class AppBackgroundControlState(
@@ -35,8 +42,14 @@ data class AppBackgroundControlState(
     val blockAutoWake: Boolean = false,
     val isHibernated: Boolean = false,
     val isStandbyRestricted: Boolean = false,
-    val allowReadInstalledApps: Boolean = true
+    val readInstalledAppsMode: ReadInstalledAppsMode = ReadInstalledAppsMode.ALLOW,
+    val readInstalledAppsUidSynced: Boolean = true,
+    val readInstalledAppsSupported: Boolean = true,
+    val usageStatsAllowed: Boolean = false
 ) {
+    val allowReadInstalledApps: Boolean
+        get() = readInstalledAppsMode == ReadInstalledAppsMode.ALLOW
+
     val isStrictLocked: Boolean
         get() = blockRunInBg && blockWakeLock && blockAutoWake && isStandbyRestricted
 }
@@ -427,6 +440,19 @@ object ShizukuManager {
         }
     }
 
+    private fun parseAppOpMode(line: String): String? {
+        val beforeMeta = line.substringBefore(';').trim()
+        val token = beforeMeta.substringAfterLast(':').trim()
+            .removePrefix("mode=")
+            .trim()
+            .substringBefore(' ')
+            .lowercase()
+        return when (token) {
+            "allow", "ignore", "deny", "default", "foreground" -> token
+            else -> null
+        }
+    }
+
     suspend fun getAppBackgroundControlState(packageName: String): AppBackgroundControlState {
         if (!ensurePrivilegedBackend()) return AppBackgroundControlState()
         val cmd = buildString {
@@ -437,9 +463,12 @@ object ShizukuManager {
             append("echo ALM:\$(appops get $packageName ${AppOps.SCHEDULE_EXACT_ALARM} 2>/dev/null); ")
             append("echo HIB:\$(cmd app_hibernation get-state $packageName 2>/dev/null); ")
             append("echo BKT:\$(am get-standby-bucket $packageName 2>/dev/null); ")
-            append("echo RAPP:\$(appops get $packageName ${AppOps.GET_INSTALLED_APPS} 2>/dev/null)")
+            append("echo RAPP_START; cmd appops get $packageName ${AppOps.GET_INSTALLED_APPS} 2>&1; echo RAPP_END; ")
+            append("echo USTATS_START; cmd appops get $packageName ${AppOps.GET_USAGE_STATS} 2>/dev/null; echo USTATS_END")
         }
         val out = exec(cmd)
+        if (out.isShellError()) return AppBackgroundControlState()
+
         var bg1 = ""
         var bg2 = ""
         var wl = ""
@@ -447,9 +476,46 @@ object ShizukuManager {
         var alm = ""
         var hib = ""
         var bkt = ""
-        var rapp = ""
+        var rappSupported = true
+        var rappUidMode: String? = null
+        var rappPkgMode: String? = null
+        var ustatsUidMode: String? = null
+        var ustatsPkgMode: String? = null
+        var section = 0 // 0 = header, 1 = RAPP, 2 = USTATS
+
         out.lineSequence().forEach { line ->
+            val trimmed = line.trim()
             when {
+                trimmed == "RAPP_START" -> section = 1
+                trimmed == "RAPP_END" -> section = 0
+                trimmed == "USTATS_START" -> section = 2
+                trimmed == "USTATS_END" -> section = 0
+                section == 1 -> {
+                    when {
+                        trimmed.contains("Unknown operation", ignoreCase = true) ||
+                            trimmed.startsWith("Error: Unknown", ignoreCase = true) -> {
+                            rappSupported = false
+                        }
+                        trimmed.startsWith("Uid mode:", ignoreCase = true) &&
+                            trimmed.contains(AppOps.GET_INSTALLED_APPS, ignoreCase = true) -> {
+                            rappUidMode = parseAppOpMode(trimmed)
+                        }
+                        trimmed.contains(AppOps.GET_INSTALLED_APPS, ignoreCase = true) -> {
+                            rappPkgMode = parseAppOpMode(trimmed)
+                        }
+                    }
+                }
+                section == 2 -> {
+                    when {
+                        trimmed.startsWith("Uid mode:", ignoreCase = true) &&
+                            trimmed.contains(AppOps.GET_USAGE_STATS, ignoreCase = true) -> {
+                            ustatsUidMode = parseAppOpMode(trimmed)
+                        }
+                        trimmed.contains(AppOps.GET_USAGE_STATS, ignoreCase = true) -> {
+                            ustatsPkgMode = parseAppOpMode(trimmed)
+                        }
+                    }
+                }
                 line.startsWith("BG1:") -> bg1 = line.removePrefix("BG1:")
                 line.startsWith("BG2:") -> bg2 = line.removePrefix("BG2:")
                 line.startsWith("WL:") -> wl = line.removePrefix("WL:")
@@ -457,11 +523,28 @@ object ShizukuManager {
                 line.startsWith("ALM:") -> alm = line.removePrefix("ALM:")
                 line.startsWith("HIB:") -> hib = line.removePrefix("HIB:").trim()
                 line.startsWith("BKT:") -> bkt = line.removePrefix("BKT:").trim()
-                line.startsWith("RAPP:") -> rapp = line.removePrefix("RAPP:")
             }
         }
         fun isBlocked(raw: String): Boolean =
             raw.contains("ignore", ignoreCase = true) || raw.contains("deny", ignoreCase = true)
+
+        val readInstalledAppsMode = when {
+            !rappSupported -> ReadInstalledAppsMode.ALLOW
+            rappUidMode == "deny" || rappPkgMode == "deny" -> ReadInstalledAppsMode.DENY
+            rappUidMode == "ignore" || rappPkgMode == "ignore" -> ReadInstalledAppsMode.IGNORE
+            else -> ReadInstalledAppsMode.ALLOW
+        }
+        val readInstalledAppsUidSynced = when (readInstalledAppsMode) {
+            ReadInstalledAppsMode.ALLOW -> true
+            ReadInstalledAppsMode.IGNORE -> rappUidMode == "ignore"
+            ReadInstalledAppsMode.DENY -> rappUidMode == "deny"
+        }
+        val usageStatsAllowed = when {
+            ustatsUidMode == "ignore" || ustatsUidMode == "deny" -> false
+            ustatsUidMode == "allow" -> true
+            ustatsPkgMode == "allow" -> true
+            else -> false
+        }
 
         return AppBackgroundControlState(
             blockRunInBg = isBlocked(bg1) || isBlocked(bg2),
@@ -469,17 +552,60 @@ object ShizukuManager {
             blockAutoWake = isBlocked(fgs) || isBlocked(alm),
             isHibernated = hib.equals("true", ignoreCase = true),
             isStandbyRestricted = bkt == "45" || bkt.contains("RESTRICTED", ignoreCase = true),
-            allowReadInstalledApps = !isBlocked(rapp)
+            readInstalledAppsMode = readInstalledAppsMode,
+            readInstalledAppsUidSynced = readInstalledAppsUidSynced,
+            readInstalledAppsSupported = rappSupported,
+            usageStatsAllowed = usageStatsAllowed
         )
     }
 
-    suspend fun setAllowReadInstalledApps(packageName: String, allow: Boolean) {
+    suspend fun setReadInstalledAppsMode(
+        packageName: String,
+        mode: ReadInstalledAppsMode,
+        forceStopOnBlock: Boolean = true
+    ) {
         if (!ensurePrivilegedBackend()) return
-        val opMode = if (allow) "allow" else "ignore"
-        val pmAction = if (allow) "grant" else "revoke"
-        exec(
-            "appops set $packageName ${AppOps.GET_INSTALLED_APPS} $opMode 2>/dev/null; " +
-                "pm $pmAction $packageName com.android.permission.GET_INSTALLED_APPS 2>/dev/null"
+        val opMode = mode.opMode
+        val isAllow = mode == ReadInstalledAppsMode.ALLOW
+        val pmAction = if (isAllow) "grant" else "revoke"
+        val isSelf = packageName == "com.nobg.app"
+
+        val cmd = buildString {
+            // 1. Update OEM runtime permission first (MIUI/HyperOS/ColorOS CN/OriginOS).
+            // Note: android.permission.QUERY_ALL_PACKAGES is INSTALL_GRANTED (protectionLevel=normal)
+            // and cannot be revoked via `pm revoke` without root/LSPosed.
+            append("pm $pmAction $packageName com.android.permission.GET_INSTALLED_APPS 2>/dev/null; ")
+
+            // 2. Apply AppOp GET_INSTALLED_APPS at BOTH UID level and Package level.
+            // On ColorOS/OPlus (op 10001) and Android AppOpsService, package-only mode is insufficient without UID mode.
+            append("cmd appops set --uid $packageName ${AppOps.GET_INSTALLED_APPS} $opMode 2>/dev/null || { ")
+            append("UID_NUM=\$(cmd package list packages -U $packageName 2>/dev/null | grep -F \"package:$packageName uid:\" | cut -d: -f3 | cut -d, -f1 | head -n 1); ")
+            append("[ -n \"\$UID_NUM\" ] && cmd appops set \"\$UID_NUM\" ${AppOps.GET_INSTALLED_APPS} $opMode 2>/dev/null; }; ")
+            append("cmd appops set $packageName ${AppOps.GET_INSTALLED_APPS} $opMode 2>/dev/null; ")
+
+            // 3. When blocking, revert GET_USAGE_STATS to default (system-denied for normal apps)
+            // at both UID and Package levels so the app cannot inspect installed/running apps via UsageStatsManager.
+            if (!isAllow && !isSelf) {
+                append("cmd appops set --uid $packageName ${AppOps.GET_USAGE_STATS} default 2>/dev/null; ")
+                append("cmd appops set $packageName ${AppOps.GET_USAGE_STATS} default 2>/dev/null; ")
+            }
+
+            // 4. Immediately flush pending AppOps changes to persistent storage (/data/system/appops.xml).
+            append("cmd appops write-settings 2>/dev/null")
+
+            // 5. Force-stop target app on block so cached app lists & process state are cleared immediately.
+            if (!isAllow && forceStopOnBlock && !isSelf) {
+                append("; am force-stop $packageName 2>/dev/null")
+            }
+        }
+        exec(cmd)
+    }
+
+    suspend fun setAllowReadInstalledApps(packageName: String, allow: Boolean) {
+        setReadInstalledAppsMode(
+            packageName = packageName,
+            mode = if (allow) ReadInstalledAppsMode.ALLOW else ReadInstalledAppsMode.IGNORE,
+            forceStopOnBlock = !allow
         )
     }
 
