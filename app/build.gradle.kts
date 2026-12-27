@@ -31,8 +31,8 @@ android {
         applicationId = "com.nobg.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "3.0.0-$gitSha"
+        versionCode = 7
+        versionName = "3.1.0-$gitSha"
     }
 
     buildFeatures {

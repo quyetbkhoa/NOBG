@@ -1014,9 +1014,9 @@ fun SettingsScreen(
 
             val currentVersionName = remember(context) {
                 try {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.0.0"
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.1.0"
                 } catch (e: Exception) {
-                    "3.0.0"
+                    "3.1.0"
                 }
             }
             // Thông tin ứng dụng
